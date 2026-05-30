@@ -1,0 +1,58 @@
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import ble_common
+
+
+def fake_char(uuid, properties, handle=7):
+    return SimpleNamespace(uuid=uuid, properties=properties, handle=handle)
+
+
+class BleCommonTests(unittest.TestCase):
+    def test_bytes_to_hex_formats_uppercase_space_separated_bytes(self):
+        self.assertEqual(ble_common.bytes_to_hex(b"ping"), "70 69 6E 67")
+        self.assertEqual(ble_common.bytes_to_hex(b"pong"), "70 6F 6E 67")
+
+    def test_bytes_to_utf8_reports_invalid_binary_data(self):
+        self.assertEqual(ble_common.bytes_to_utf8(b"hello from esp32s3"), "hello from esp32s3")
+        self.assertIn("invalid UTF-8", ble_common.bytes_to_utf8(b"\xff\xfe"))
+
+    def test_characteristic_picker_prefers_known_demo_uuid(self):
+        chars = [
+            fake_char("11111111-1111-1111-1111-111111111111", ["read", "write", "notify"], 10),
+            fake_char(ble_common.DEMO_CHARACTERISTIC_UUID.upper(), ["read", "write", "notify"], 11),
+        ]
+
+        selected = ble_common.pick_demo_characteristic(chars)
+
+        self.assertEqual(selected.uuid.lower(), ble_common.DEMO_CHARACTERISTIC_UUID)
+        self.assertEqual(selected.handle, 11)
+
+    def test_characteristic_picker_falls_back_to_read_write_notify_candidate(self):
+        chars = [
+            fake_char("11111111-1111-1111-1111-111111111111", ["read"], 10),
+            fake_char("22222222-2222-2222-2222-222222222222", ["read", "write"], 11),
+            fake_char("33333333-3333-3333-3333-333333333333", ["notify", "read", "write"], 12),
+        ]
+
+        selected = ble_common.pick_demo_characteristic(chars)
+
+        self.assertEqual(selected.uuid, "33333333-3333-3333-3333-333333333333")
+        self.assertEqual(selected.handle, 12)
+
+    def test_characteristic_picker_supports_write_without_response(self):
+        chars = [
+            fake_char("44444444-4444-4444-4444-444444444444", ["read", "write-without-response", "notify"], 15),
+        ]
+
+        selected = ble_common.pick_demo_characteristic(chars)
+
+        self.assertEqual(selected.handle, 15)
+
+
+if __name__ == "__main__":
+    unittest.main()

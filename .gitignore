@@ -1,8 +1,11 @@
 build/
 managed_components/
+.vscode/
 .vscode/ipch/
 sdkconfig
 sdkconfig.old
+__pycache__/
+*.py[cod]
 *.log
 *.tmp
 .DS_Store
