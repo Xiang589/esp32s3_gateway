@@ -1,0 +1,9 @@
+build/
+managed_components/
+.vscode/ipch/
+sdkconfig
+sdkconfig.old
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
