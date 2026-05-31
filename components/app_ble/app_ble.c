@@ -1,10 +1,14 @@
 #include "app_ble.h"
 
+#include <errno.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "app_time.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -25,6 +29,9 @@ static const char *TAG = "app_ble";
 #define APP_BLE_DEVICE_NAME "ESP32S3_BLE_TEST"
 #define APP_BLE_DEFAULT_VALUE "hello from esp32s3"
 #define APP_BLE_PONG_VALUE "pong"
+#define APP_BLE_TIME_PREFIX "TIME:"
+#define APP_BLE_TIME_OK_PREFIX "TIME_OK:"
+#define APP_BLE_TIME_ERR_VALUE "TIME_ERR"
 #define APP_BLE_VALUE_MAX_LEN 64
 
 void ble_store_config_init(void);
@@ -90,6 +97,92 @@ static void app_ble_set_binary_value(const uint8_t *data, uint16_t len)
     s_demo_chr_value[copy_len] = '\0';
 }
 
+static bool app_ble_parse_time_command(const char *command,
+                                       int64_t *epoch_seconds,
+                                       int32_t *tz_offset_min)
+{
+    if (command == NULL || epoch_seconds == NULL || tz_offset_min == NULL) {
+        return false;
+    }
+
+    if (strncmp(command, APP_BLE_TIME_PREFIX, strlen(APP_BLE_TIME_PREFIX)) != 0) {
+        return false;
+    }
+
+    const char *epoch_start = command + strlen(APP_BLE_TIME_PREFIX);
+    char *endptr = NULL;
+    errno = 0;
+    long long parsed_epoch = strtoll(epoch_start, &endptr, 10);
+    if (errno != 0 || endptr == epoch_start || *endptr != ':' || parsed_epoch < 0) {
+        return false;
+    }
+
+    const char *tz_start = endptr + 1;
+    errno = 0;
+    long parsed_tz = strtol(tz_start, &endptr, 10);
+    if (errno != 0 || endptr == tz_start || *endptr != '\0') {
+        return false;
+    }
+
+    if (parsed_tz < -1440 || parsed_tz > 1440) {
+        return false;
+    }
+
+    *epoch_seconds = (int64_t)parsed_epoch;
+    *tz_offset_min = (int32_t)parsed_tz;
+    return true;
+}
+
+static void app_ble_set_time_error_value(void)
+{
+    app_ble_set_value(APP_BLE_TIME_ERR_VALUE);
+}
+
+static esp_err_t app_ble_handle_time_command(const char *command)
+{
+    int64_t epoch_seconds = 0;
+    int32_t tz_offset_min = 0;
+
+    ESP_LOGI(TAG, "received time sync command");
+
+    if (!app_ble_parse_time_command(command, &epoch_seconds, &tz_offset_min)) {
+        ESP_LOGW(TAG, "invalid time sync command: %s", command);
+        app_ble_set_time_error_value();
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    ESP_LOGI(TAG, "epoch=%" PRId64, epoch_seconds);
+    ESP_LOGI(TAG, "timezone offset=%" PRId32, tz_offset_min);
+
+    esp_err_t err = app_time_set_from_epoch(epoch_seconds, tz_offset_min);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to set time: %s", esp_err_to_name(err));
+        app_ble_set_time_error_value();
+        return err;
+    }
+
+    char formatted_time[48];
+    err = app_time_format_local(formatted_time, sizeof(formatted_time));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to format local time: %s", esp_err_to_name(err));
+        app_ble_set_time_error_value();
+        return err;
+    }
+
+    ESP_LOGI(TAG, "formatted local time=%s", formatted_time);
+
+    char response[APP_BLE_VALUE_MAX_LEN];
+    int written = snprintf(response, sizeof(response), "%s%s",
+                           APP_BLE_TIME_OK_PREFIX, formatted_time);
+    if (written < 0 || (size_t)written >= sizeof(response)) {
+        app_ble_set_time_error_value();
+        return ESP_ERR_NO_MEM;
+    }
+
+    app_ble_set_value(response);
+    return ESP_OK;
+}
+
 static int app_ble_notify_current_value(void)
 {
     if (!s_notify_enabled || s_conn_handle == BLE_HS_CONN_HANDLE_NONE) {
@@ -146,6 +239,19 @@ static int app_ble_gatt_access(uint16_t conn_handle, uint16_t attr_handle,
             app_ble_set_value(APP_BLE_PONG_VALUE);
             rc = app_ble_notify_current_value();
             return rc == 0 ? 0 : BLE_ATT_ERR_UNLIKELY;
+        }
+
+        if (data_len >= strlen(APP_BLE_TIME_PREFIX) &&
+            memcmp(data, APP_BLE_TIME_PREFIX, strlen(APP_BLE_TIME_PREFIX)) == 0) {
+            esp_err_t err = app_ble_handle_time_command((const char *)data);
+            rc = app_ble_notify_current_value();
+            if (rc != 0) {
+                return BLE_ATT_ERR_UNLIKELY;
+            }
+            if (err != ESP_OK) {
+                ESP_LOGW(TAG, "time sync command failed, response=%s", s_demo_chr_value);
+            }
+            return 0;
         }
 
         app_ble_set_binary_value(data, data_len);

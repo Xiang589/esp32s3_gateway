@@ -14,11 +14,14 @@ It keeps application startup thin in `main/app_main.c`; board, common, WiFi/HTTP
 - WiFi channel: `6`
 - Max SoftAP stations: `4`
 - HTTP endpoint: `http://192.168.4.1/`
-- HTTP response: `ESP32-S3 WiFi AP OK`
+- HTTP root response includes: `ESP32-S3 WiFi AP OK`
+- HTTP status endpoint: `http://192.168.4.1/status`
 - BLE stack: ESP-NimBLE only
 - BLE device name: `ESP32S3_BLE_TEST`
 - BLE GATT characteristic default read value: `hello from esp32s3`
 - BLE write behavior: writing `ping` updates the value to `pong` and sends notify when subscribed
+- BLE time sync command: `TIME:<unix_epoch_seconds>:<tz_offset_minutes>`
+- Time display: before sync, WiFi HTTP shows `Time not synced`; after BLE time sync, it shows the current BLE-sourced time
 
 Classic Bluetooth/SPP, OTA, filesystems, cloud services, and complex security provisioning are intentionally out of scope.
 
@@ -74,13 +77,43 @@ Exit monitor with `Ctrl+]`.
 http://192.168.4.1/
 ```
 
-3. The page should show:
+3. Before BLE time sync, the page should include:
 
 ```text
 ESP32-S3 WiFi AP OK
+Time not synced
 ```
 
-4. Monitor should print an HTTP access log for the request.
+4. After BLE time sync, refresh the page. It should include:
+
+```text
+Current time: 2026-05-31 14:20:34 UTC+08:00
+Unix epoch: 1780231234
+Time source: BLE
+Time zone offset: 480 minutes
+```
+
+5. Visit the status endpoint:
+
+```text
+http://192.168.4.1/status
+```
+
+Example response:
+
+```json
+{
+  "project": "esp32s3_wireless_base",
+  "wifi": "softap",
+  "ble_device": "ESP32S3_BLE_TEST",
+  "time_valid": true,
+  "epoch": 1780231234,
+  "local_time": "2026-05-31 14:20:34 UTC+08:00",
+  "tz_offset_min": 480
+}
+```
+
+6. Monitor should print an HTTP access log for each request.
 
 ## BLE Verification
 
@@ -108,6 +141,47 @@ ping
 
 ```text
 pong
+```
+
+### BLE Time Sync
+
+The same BLE characteristic also accepts a time sync command:
+
+```text
+TIME:<unix_epoch_seconds>:<tz_offset_minutes>
+```
+
+Example for UTC+8:
+
+```text
+TIME:1780231234:480
+```
+
+On success, the characteristic value becomes:
+
+```text
+TIME_OK:2026-05-31 14:20:34 UTC+08:00
+```
+
+On parse or set failure, it becomes:
+
+```text
+TIME_ERR
+```
+
+The ESP32 saves the received epoch, timezone offset, and current monotonic timer. Later HTTP requests calculate current time from that base, so refreshing `http://192.168.4.1/` shows time advancing without needing another BLE write.
+
+The PC debugger can send the current PC time:
+
+```powershell
+cd tools\ble_debugger
+python ble_console.py --send-time
+```
+
+If notify is unreliable on Windows, use:
+
+```powershell
+python ble_console.py --send-time --no-notify
 ```
 
 ## Directory Structure

@@ -8,6 +8,8 @@ This project now validates the ESP32-S3 wireless baseline with:
 - Minimal HTTP server
 - BLE advertising
 - BLE GATT read/write/notify
+- BLE time sync into the firmware time base
+- WiFi HTTP time display and JSON status
 
 The implementation uses ESP-IDF v6.0.1 APIs only. Arduino and PlatformIO are not used.
 
@@ -26,11 +28,12 @@ The implementation uses ESP-IDF v6.0.1 APIs only. Arduino and PlatformIO are not
 1. Print project startup banner.
 2. Initialize NVS.
 3. Initialize board layer.
-4. Initialize WiFi module.
-5. Initialize BLE module.
-6. Start WiFi SoftAP and HTTP server.
-7. Start BLE host task and advertising.
-8. Print `system bringup done`.
+4. Initialize time module.
+5. Initialize WiFi module.
+6. Initialize BLE module.
+7. Start WiFi SoftAP and HTTP server.
+8. Start BLE host task and advertising.
+9. Print `system bringup done`.
 
 ## WiFi SoftAP Verification
 
@@ -64,10 +67,11 @@ station disconnected, mac=..., aid=..., reason=...
 http://192.168.4.1/
 ```
 
-3. Expected response:
+3. Expected response before BLE time sync:
 
 ```text
 ESP32-S3 WiFi AP OK
+Time not synced
 ```
 
 Expected monitor log:
@@ -75,6 +79,14 @@ Expected monitor log:
 ```text
 HTTP GET / from socket ...
 ```
+
+4. Visit:
+
+```text
+http://192.168.4.1/status
+```
+
+Before sync, `time_valid` should be `false`. After sync, it should be `true` and include `epoch`, `local_time`, and `tz_offset_min`.
 
 ## BLE Advertising Verification
 
@@ -117,6 +129,53 @@ Expected behavior:
 - If notify is subscribed, monitor prints `notify sent: pong`.
 - The BLE client receives or can read `pong`.
 
+## BLE Time Sync Verification
+
+The demo characteristic accepts:
+
+```text
+TIME:<unix_epoch_seconds>:<tz_offset_minutes>
+```
+
+Example:
+
+```text
+TIME:1780231234:480
+```
+
+Expected behavior:
+
+- Monitor prints `received time sync command`.
+- Monitor prints the received `epoch` and `timezone offset`.
+- Monitor prints `formatted local time=...`.
+- Characteristic value changes to `TIME_OK:<formatted_time>`.
+- If the command cannot be parsed or applied, the characteristic value changes to `TIME_ERR`.
+
+Use the PC BLE debugger:
+
+```powershell
+cd tools\ble_debugger
+python ble_console.py --send-time --no-notify
+```
+
+Then refresh:
+
+```text
+http://192.168.4.1/
+```
+
+Expected response after sync:
+
+```text
+ESP32-S3 WiFi AP OK
+Current time: 2026-05-31 14:20:34 UTC+08:00
+Unix epoch: 1780231234
+Time source: BLE
+Time zone offset: 480 minutes
+```
+
+Refresh several times. The displayed time should advance based on `esp_timer_get_time()`. Send time again from the PC tool to set a new base.
+
 ## Build Commands Used
 
 ```powershell
@@ -141,12 +200,12 @@ Replace `COMx` with the actual serial port.
 - BLE uses a single custom characteristic.
 - BLE notify is sent only after writes when a client has subscribed.
 - No persistence is implemented for GATT value changes.
+- BLE time sync is RAM-only and resets after reboot.
 - No OTA, filesystem, provisioning, authentication portal, or production security model is included.
 
 ## Next Improvements
 
 - Move WiFi AP credentials into Kconfig or NVS.
-- Add a small status JSON endpoint.
 - Add explicit GATT UUID documentation for mobile test scripts.
 - Add connection counters and basic runtime diagnostics.
 - Add hardware-in-loop test notes after manual board validation.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Iterable, Sequence
 
 TARGET_DEVICE_NAME = "ESP32S3_BLE_TEST"
@@ -16,6 +17,7 @@ DEMO_CHARACTERISTIC_UUID = "9ecadc24-0ee5-a9e0-93f3-a3b50200406e"
 
 SCAN_TIMEOUT_SECONDS = 8.0
 NOTIFY_WAIT_SECONDS = 3.0
+TIME_COMMAND_PREFIX = "TIME"
 
 
 def bytes_to_hex(data: bytes | bytearray | memoryview) -> str:
@@ -34,6 +36,28 @@ def bytes_to_utf8(data: bytes | bytearray | memoryview) -> str:
 
 def text_to_bytes(text: str) -> bytes:
     return text.encode("utf-8")
+
+
+def local_tz_offset_minutes(now: datetime | None = None) -> int:
+    local_now = now.astimezone() if now is not None else datetime.now().astimezone()
+    offset = local_now.utcoffset()
+    if offset is None:
+        return 0
+    return int(offset.total_seconds() // 60)
+
+
+def build_time_sync_command(epoch_seconds: int, tz_offset_min: int) -> str:
+    return f"{TIME_COMMAND_PREFIX}:{int(epoch_seconds)}:{int(tz_offset_min)}"
+
+
+def current_time_sync_command(
+    now: datetime | None = None,
+    tz_offset_min: int | None = None,
+) -> str:
+    current = now if now is not None else datetime.now().astimezone()
+    epoch_seconds = int(current.timestamp())
+    offset_min = local_tz_offset_minutes(current) if tz_offset_min is None else int(tz_offset_min)
+    return build_time_sync_command(epoch_seconds, offset_min)
 
 
 def format_payload(data: bytes | bytearray | memoryview) -> str:

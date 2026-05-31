@@ -1,6 +1,7 @@
 #include "app_ble.h"
 #include "app_board.h"
 #include "app_common.h"
+#include "app_time.h"
 #include "app_wifi.h"
 #include "esp_err.h"
 #include "esp_log.h"
@@ -32,6 +33,7 @@ void app_main(void)
 
     ESP_ERROR_CHECK(app_init_nvs());
     ESP_ERROR_CHECK(app_board_init());
+    ESP_ERROR_CHECK(app_time_init());
     ESP_ERROR_CHECK(app_wifi_init());
     ESP_ERROR_CHECK(app_ble_init());
     ESP_ERROR_CHECK(app_wifi_start());

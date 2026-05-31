@@ -85,6 +85,7 @@ class BleDebuggerApp:
             ("Disconnect", self.on_disconnect),
             ("Read", self.on_read),
             ("Write ping", self.on_write_ping),
+            ("Send PC Time", self.on_send_pc_time),
             ("Subscribe Notify", self.on_subscribe_notify),
             ("Clear Log", self.on_clear_log),
         ]
@@ -225,6 +226,9 @@ class BleDebuggerApp:
     def on_write_ping(self) -> None:
         self.submit(self.write_ping_ble())
 
+    def on_send_pc_time(self) -> None:
+        self.submit(self.send_pc_time_ble())
+
     def on_subscribe_notify(self) -> None:
         self.submit(self.subscribe_notify_ble())
 
@@ -316,6 +320,26 @@ class BleDebuggerApp:
             response=ble_common.uses_write_response(characteristic),
         )
         self.emit_log("Write complete.")
+
+    async def send_pc_time_ble(self) -> None:
+        client, characteristic = self.require_connection()
+        command = ble_common.current_time_sync_command()
+        data = ble_common.text_to_bytes(command)
+        self.emit_log(f"Time sync command: {command}")
+        self.emit_log(f"Write HEX: {ble_common.bytes_to_hex(data)}")
+        await client.write_gatt_char(
+            characteristic,
+            data,
+            response=ble_common.uses_write_response(characteristic),
+        )
+        response = bytes(await client.read_gatt_char(characteristic))
+        self.emit_log("Read after time sync:")
+        self.emit_log(ble_common.format_payload(response))
+        response_text = ble_common.bytes_to_utf8(response)
+        if response_text.startswith("TIME_OK:"):
+            self.emit_log("Verification OK: time sync returned TIME_OK.")
+        else:
+            self.emit_log("WARNING: Time sync did not return TIME_OK.")
 
     async def subscribe_notify_ble(self) -> None:
         client, characteristic = self.require_connection()

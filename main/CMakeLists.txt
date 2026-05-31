@@ -5,6 +5,7 @@ idf_component_register(
         app_ble
         app_board
         app_common
+        app_time
         app_wifi
         esp_common
         log

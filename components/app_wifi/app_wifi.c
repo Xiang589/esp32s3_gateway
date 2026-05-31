@@ -1,8 +1,11 @@
 #include "app_wifi.h"
 
 #include <stdbool.h>
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 
+#include "app_time.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -45,13 +48,74 @@ static esp_err_t app_http_root_get_handler(httpd_req_t *req)
 {
     ESP_LOGI(TAG, "HTTP GET %s from socket %d", req->uri, httpd_req_to_sockfd(req));
 
-    esp_err_t err = httpd_resp_set_type(req, "text/html");
+    esp_err_t err = httpd_resp_set_type(req, "text/plain");
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "failed to set HTTP response type: %s", esp_err_to_name(err));
         return err;
     }
 
-    return httpd_resp_sendstr(req, APP_HTTP_RESPONSE);
+    char response[256];
+    if (!app_time_is_valid()) {
+        snprintf(response, sizeof(response), "%s\nTime not synced\n", APP_HTTP_RESPONSE);
+        return httpd_resp_sendstr(req, response);
+    }
+
+    char local_time[48];
+    int64_t epoch_seconds = 0;
+    int32_t tz_offset_min = 0;
+    err = app_time_format_local(local_time, sizeof(local_time));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to format local time: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = app_time_get_epoch(&epoch_seconds);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to get epoch time: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    err = app_time_get_tz_offset_min(&tz_offset_min);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to get timezone offset: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    int written = snprintf(response, sizeof(response),
+                           "%s\n"
+                           "Current time: %s\n"
+                           "Unix epoch: %" PRId64 "\n"
+                           "Time source: BLE\n"
+                           "Time zone offset: %" PRId32 " minutes\n",
+                           APP_HTTP_RESPONSE,
+                           local_time,
+                           epoch_seconds,
+                           tz_offset_min);
+    if (written < 0 || (size_t)written >= sizeof(response)) {
+        return ESP_ERR_NO_MEM;
+    }
+
+    return httpd_resp_sendstr(req, response);
+}
+
+static esp_err_t app_http_status_get_handler(httpd_req_t *req)
+{
+    ESP_LOGI(TAG, "HTTP GET %s from socket %d", req->uri, httpd_req_to_sockfd(req));
+
+    esp_err_t err = httpd_resp_set_type(req, "application/json");
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to set HTTP response type: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    char response[384];
+    err = app_time_get_status_json(response, sizeof(response));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to build status JSON: %s", esp_err_to_name(err));
+        return err;
+    }
+
+    return httpd_resp_sendstr(req, response);
 }
 
 static esp_err_t app_http_start(void)
@@ -77,10 +141,24 @@ static esp_err_t app_http_start(void)
         .handler = app_http_root_get_handler,
         .user_ctx = NULL,
     };
+    const httpd_uri_t status_uri = {
+        .uri = "/status",
+        .method = HTTP_GET,
+        .handler = app_http_status_get_handler,
+        .user_ctx = NULL,
+    };
 
     err = httpd_register_uri_handler(s_http_server, &root_uri);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "failed to register root HTTP handler: %s", esp_err_to_name(err));
+        httpd_stop(s_http_server);
+        s_http_server = NULL;
+        return err;
+    }
+
+    err = httpd_register_uri_handler(s_http_server, &status_uri);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "failed to register status HTTP handler: %s", esp_err_to_name(err));
         httpd_stop(s_http_server);
         s_http_server = NULL;
         return err;

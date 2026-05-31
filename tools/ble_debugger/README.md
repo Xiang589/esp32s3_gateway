@@ -9,6 +9,7 @@ The target firmware behavior is:
 - Write `ping` and read or notify `pong`
 - `ping` HEX: `70 69 6E 67`
 - `pong` HEX: `70 6F 6E 67`
+- Write `TIME:<unix_epoch_seconds>:<tz_offset_minutes>` and read `TIME_OK:<formatted_time>`
 
 ## Install
 
@@ -26,6 +27,24 @@ python ble_console.py
 ```
 
 The CLI scans for `ESP32S3_BLE_TEST`, connects, lists services and characteristics, selects the demo characteristic, reads the value, writes `ping`, reads back `pong`, and subscribes to notify when supported.
+
+To send the current PC time:
+
+```powershell
+python ble_console.py --send-time
+```
+
+To send PC time without notify:
+
+```powershell
+python ble_console.py --send-time --no-notify
+```
+
+To override the timezone offset in minutes:
+
+```powershell
+python ble_console.py --send-time --tz-offset-min 480
+```
 
 If Windows cannot subscribe to notify, run read/write verification without notify:
 
@@ -48,10 +67,11 @@ The GUI provides:
 - `Disconnect`
 - `Read`
 - `Write ping`
+- `Send PC Time`
 - `Subscribe Notify`
 - `Clear Log`
 
-It shows scanned devices, connection state, selected characteristic UUID and handle, read data as HEX and UTF-8, and notify data as HEX and UTF-8.
+It shows scanned devices, connection state, selected characteristic UUID and handle, read data as HEX and UTF-8, time sync command data as HEX and UTF-8, and notify data as HEX and UTF-8.
 
 ## Use
 
@@ -78,6 +98,50 @@ HEX: 70 6F 6E 67
 ```
 
 If notify subscribe fails in the GUI, the log shows a warning and the connection remains usable. Continue with `Read` and `Write ping`.
+
+To synchronize time from the GUI:
+
+1. Click `Send PC Time`.
+2. Confirm the log shows a command like:
+
+```text
+Time sync command: TIME:1780231234:480
+Write HEX: 54 49 4D 45 3A 31 37 38 30 32 33 31 32 33 34 3A 34 38 30
+```
+
+3. The read response should start with:
+
+```text
+TIME_OK:
+```
+
+4. Refresh `http://192.168.4.1/` while connected to `ESP32S3_TEST_AP` and confirm the displayed time advances.
+
+## Time Sync Protocol
+
+The command format is:
+
+```text
+TIME:<unix_epoch_seconds>:<tz_offset_minutes>
+```
+
+Example:
+
+```text
+TIME:1780231234:480
+```
+
+Fields:
+
+- `1780231234`: Unix epoch seconds.
+- `480`: timezone offset minutes. UTC+8 is `480`; UTC-7 is `-420`.
+
+Firmware responses:
+
+- `TIME_OK:<formatted_time>`: time was accepted and formatted in local time.
+- `TIME_ERR`: command parse or time update failed.
+
+The firmware saves the received epoch and its monotonic timer value, then computes current time from elapsed monotonic time. No network time or filesystem is required.
 
 ## Common Issues
 

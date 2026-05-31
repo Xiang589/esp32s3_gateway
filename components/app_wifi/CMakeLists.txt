@@ -1,7 +1,9 @@
 idf_component_register(
     SRCS "app_wifi.c"
     INCLUDE_DIRS "include"
-    REQUIRES esp_common
+    REQUIRES
+        app_time
+        esp_common
     PRIV_REQUIRES
         esp_event
         esp_http_server

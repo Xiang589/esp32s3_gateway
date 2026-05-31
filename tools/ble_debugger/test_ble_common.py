@@ -1,5 +1,6 @@
 import sys
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -62,6 +63,27 @@ class BleCommonTests(unittest.TestCase):
 
         self.assertFalse(default_args.no_notify)
         self.assertTrue(no_notify_args.no_notify)
+
+    def test_build_time_sync_command_uses_epoch_and_timezone_offset(self):
+        command = ble_common.build_time_sync_command(1780231234, 480)
+
+        self.assertEqual(command, "TIME:1780231234:480")
+        self.assertEqual(ble_common.bytes_to_hex(command.encode("utf-8")), "54 49 4D 45 3A 31 37 38 30 32 33 31 32 33 34 3A 34 38 30")
+
+    def test_current_time_sync_command_uses_pc_time_and_optional_offset(self):
+        now = datetime.fromtimestamp(1780231234, tz=timezone.utc)
+
+        command = ble_common.current_time_sync_command(now=now, tz_offset_min=480)
+
+        self.assertEqual(command, "TIME:1780231234:480")
+
+    def test_cli_parser_supports_send_time_and_tz_offset(self):
+        parser = ble_console.build_parser()
+
+        args = parser.parse_args(["--send-time", "--tz-offset-min", "480"])
+
+        self.assertTrue(args.send_time)
+        self.assertEqual(args.tz_offset_min, 480)
 
 
 if __name__ == "__main__":

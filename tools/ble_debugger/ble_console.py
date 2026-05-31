@@ -115,8 +115,14 @@ async def run(args: argparse.Namespace) -> int:
         print("Initial read:")
         print(ble_common.format_payload(data))
 
-        write_data = ble_common.text_to_bytes(args.write)
-        print(f"Write string: {args.write}")
+        if args.send_time:
+            write_text = ble_common.current_time_sync_command(tz_offset_min=args.tz_offset_min)
+            print(f"Time sync command: {write_text}")
+        else:
+            write_text = args.write
+
+        write_data = ble_common.text_to_bytes(write_text)
+        print(f"Write string: {write_text}")
         print(f"Write HEX: {ble_common.bytes_to_hex(write_data)}")
         await client.write_gatt_char(
             characteristic,
@@ -133,7 +139,12 @@ async def run(args: argparse.Namespace) -> int:
         data = bytes(await client.read_gatt_char(characteristic))
         print("Read after write:")
         print(ble_common.format_payload(data))
-        if data == ble_common.text_to_bytes(ble_common.EXPECTED_PONG_TEXT):
+        read_text = ble_common.bytes_to_utf8(data)
+        if args.send_time and read_text.startswith("TIME_OK:"):
+            print("Verification OK: time sync returned TIME_OK.")
+        elif args.send_time:
+            print("WARNING: Time sync did not return TIME_OK.")
+        elif data == ble_common.text_to_bytes(ble_common.EXPECTED_PONG_TEXT):
             print("Verification OK: write 'ping' returned 'pong'.")
         else:
             print("WARNING: Read value was not 'pong'.")
@@ -166,6 +177,17 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-notify",
         action="store_true",
         help="skip notify subscription and only run read/write verification",
+    )
+    parser.add_argument(
+        "--send-time",
+        action="store_true",
+        help="send PC time with TIME:<epoch>:<tz_offset_min> instead of the default ping write",
+    )
+    parser.add_argument(
+        "--tz-offset-min",
+        type=int,
+        default=None,
+        help="timezone offset minutes for --send-time; defaults to the PC local timezone",
     )
     return parser
 
