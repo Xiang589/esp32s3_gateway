@@ -97,10 +97,17 @@ async def run(args: argparse.Namespace) -> int:
             print(ble_common.format_payload(payload))
             notify_event.set()
 
-        if ble_common.supports_notify(characteristic):
+        if args.no_notify:
+            print("Notify subscribe skipped by --no-notify.")
+        elif ble_common.supports_notify(characteristic):
             print("Subscribing to notify before write...")
-            await client.start_notify(characteristic, on_notify)
-            notify_started = True
+            try:
+                await client.start_notify(characteristic, on_notify)
+            except Exception as exc:
+                print("WARNING: Notify subscribe failed, continuing with read/write verification")
+                print(f"WARNING: {exc.__class__.__name__}: {exc}")
+            else:
+                notify_started = True
         else:
             print("Characteristic does not advertise notify support.")
 
@@ -154,6 +161,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=ble_common.NOTIFY_WAIT_SECONDS,
         help="notify wait timeout in seconds",
+    )
+    parser.add_argument(
+        "--no-notify",
+        action="store_true",
+        help="skip notify subscription and only run read/write verification",
     )
     return parser
 

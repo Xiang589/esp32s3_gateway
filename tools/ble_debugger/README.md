@@ -27,6 +27,14 @@ python ble_console.py
 
 The CLI scans for `ESP32S3_BLE_TEST`, connects, lists services and characteristics, selects the demo characteristic, reads the value, writes `ping`, reads back `pong`, and subscribes to notify when supported.
 
+If Windows cannot subscribe to notify, run read/write verification without notify:
+
+```powershell
+python ble_console.py --no-notify
+```
+
+The baseline verification is `write ping -> read pong`. Notify is useful when the Windows Bluetooth stack accepts the subscription, but it is not required for the basic GATT read/write test.
+
 ## Run The GUI
 
 ```powershell
@@ -69,6 +77,8 @@ UTF-8: pong
 HEX: 70 6F 6E 67
 ```
 
+If notify subscribe fails in the GUI, the log shows a warning and the connection remains usable. Continue with `Read` and `Write ping`.
+
 ## Common Issues
 
 ### Cannot Find The BLE Device
@@ -108,3 +118,13 @@ Windows may cache BLE service discovery. If the ESP32 firmware changed but the t
 - Turn Windows Bluetooth off and on.
 - Reboot the ESP32-S3.
 - Run `Scan` and `Connect` again.
+
+### Notify Subscribe Fails On Windows
+
+Windows may report notify subscription errors because of Bluetooth cache state, the system BLE stack, or a stale connection. For example, Bleak may report `Could not start notify ... Unreachable`.
+
+- First verify the core path with `python ble_console.py --no-notify`.
+- Treat `write ping -> read pong` as the baseline validation.
+- Disconnect phone BLE apps and other Windows BLE tools from `ESP32S3_BLE_TEST`.
+- Toggle Windows Bluetooth off and on, then reconnect.
+- Use notify after read/write is working.

@@ -331,7 +331,14 @@ class BleDebuggerApp:
             self.emit_log(f"Notify from {sender}:")
             self.emit_log(ble_common.format_payload(payload))
 
-        await client.start_notify(characteristic, on_notify)
+        try:
+            await client.start_notify(characteristic, on_notify)
+        except Exception as exc:
+            self.notify_started = False
+            self.emit_log("WARNING: Notify subscribe failed, continuing with read/write verification")
+            self.emit_log(f"WARNING: {exc.__class__.__name__}: {exc}")
+            return
+
         self.notify_started = True
         self.emit_log("Notify subscribed.")
 

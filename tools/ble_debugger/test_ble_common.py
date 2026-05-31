@@ -6,6 +6,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ble_common
+import ble_console
 
 
 def fake_char(uuid, properties, handle=7):
@@ -52,6 +53,15 @@ class BleCommonTests(unittest.TestCase):
         selected = ble_common.pick_demo_characteristic(chars)
 
         self.assertEqual(selected.handle, 15)
+
+    def test_cli_parser_supports_no_notify_flag(self):
+        parser = ble_console.build_parser()
+
+        default_args = parser.parse_args([])
+        no_notify_args = parser.parse_args(["--no-notify"])
+
+        self.assertFalse(default_args.no_notify)
+        self.assertTrue(no_notify_args.no_notify)
 
 
 if __name__ == "__main__":
