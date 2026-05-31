@@ -9,7 +9,7 @@ void app_common_print_banner(void)
     ESP_LOGI(TAG, "========================================");
     ESP_LOGI(TAG, "%s v%s", APP_PROJECT_NAME, APP_PROJECT_VERSION);
     ESP_LOGI(TAG, "ESP32-S3 wireless base scaffold");
-    ESP_LOGI(TAG, "WiFi/BLE modules are stub-only");
+    ESP_LOGI(TAG, "WiFi SoftAP / HTTP / BLE GATT / BLE time sync demo enabled");
     ESP_LOGI(TAG, "========================================");
 }
 

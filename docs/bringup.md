@@ -11,6 +11,8 @@ This project now validates the ESP32-S3 wireless baseline with:
 - BLE time sync into the firmware time base
 - WiFi HTTP time display and JSON status
 
+Current end-to-end path: PC BLE sends time -> ESP32 `app_time` stores base time -> WiFi page displays updated time.
+
 The implementation uses ESP-IDF v6.0.1 APIs only. Arduino and PlatformIO are not used.
 
 ## Build Baseline

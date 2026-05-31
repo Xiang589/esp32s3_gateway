@@ -198,7 +198,8 @@ python ble_console.py --send-time --no-notify
 │  ├─ app_board/
 │  ├─ app_common/
 │  ├─ app_wifi/
-│  └─ app_ble/
+│  ├─ app_ble/
+│  └─ app_time/
 └─ docs/
    └─ bringup.md
 ```
