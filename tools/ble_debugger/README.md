@@ -243,6 +243,34 @@ Windows may cache BLE service discovery. If the ESP32 firmware changed but the t
 - Reboot the ESP32-S3.
 - Run `Scan` and `Connect` again.
 
+### Demo Characteristic Not Found
+
+The correct demo characteristic UUID is:
+
+```text
+9ecadc24-0ee5-a9e0-93f3-a3b50200406e
+```
+
+If the debugger only lists standard services or characteristics such as `00001800`, `00001801`, or `00002b29`, Windows did not discover the ESP32-S3 custom demo service. The tool intentionally stops instead of falling back to a standard GATT characteristic.
+
+The debugger also asks Bleak/WinRT not to use cached services, because stale Windows GATT cache entries can expose old handles that fail with `Unreachable` during read or write.
+If the debugger selects the correct UUID but read or write still reports `Unreachable`, remove the paired `ESP32S3_BLE_TEST` device from Windows Bluetooth settings and run the tool again.
+
+Common causes:
+
+- Windows BLE service cache is stale.
+- The Windows Bluetooth settings page or another BLE client is holding the connection.
+- The board is not flashed with the expected `feature/ble-time-sync` firmware.
+- The ESP32 needs to be power-cycled after flashing or after a stale central connection.
+
+Recovery steps:
+
+- Close all BLE clients.
+- Remove the paired `ESP32S3_BLE_TEST` device from Windows Bluetooth settings.
+- Turn Windows Bluetooth off and on.
+- Power-cycle the ESP32.
+- Confirm the board is flashed with the `feature/ble-time-sync` firmware.
+
 ### Notify Subscribe Fails On Windows
 
 Windows may report notify subscription errors because of Bluetooth cache state, the system BLE stack, or a stale connection. For example, Bleak may report `Could not start notify ... Unreachable`.

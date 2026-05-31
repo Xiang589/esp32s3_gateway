@@ -35,26 +35,38 @@ class BleCommonTests(unittest.TestCase):
         self.assertEqual(selected.uuid.lower(), ble_common.DEMO_CHARACTERISTIC_UUID)
         self.assertEqual(selected.handle, 11)
 
-    def test_characteristic_picker_falls_back_to_read_write_notify_candidate(self):
+    def test_characteristic_picker_raises_without_known_demo_uuid_by_default(self):
         chars = [
             fake_char("11111111-1111-1111-1111-111111111111", ["read"], 10),
             fake_char("22222222-2222-2222-2222-222222222222", ["read", "write"], 11),
             fake_char("33333333-3333-3333-3333-333333333333", ["notify", "read", "write"], 12),
         ]
 
-        selected = ble_common.pick_demo_characteristic(chars)
+        with self.assertRaisesRegex(
+            ble_common.DemoCharacteristicNotFoundError,
+            ble_common.DEMO_CHARACTERISTIC_UUID,
+        ):
+            ble_common.pick_demo_characteristic(chars)
 
-        self.assertEqual(selected.uuid, "33333333-3333-3333-3333-333333333333")
-        self.assertEqual(selected.handle, 12)
-
-    def test_characteristic_picker_supports_write_without_response(self):
+    def test_characteristic_picker_allows_fallback_only_when_requested(self):
         chars = [
             fake_char("44444444-4444-4444-4444-444444444444", ["read", "write-without-response", "notify"], 15),
         ]
 
-        selected = ble_common.pick_demo_characteristic(chars)
+        selected = ble_common.pick_demo_characteristic(chars, allow_fallback=True)
 
         self.assertEqual(selected.handle, 15)
+
+    def test_characteristic_picker_does_not_select_standard_gatt_database_hash(self):
+        chars = [
+            fake_char("00002b29-0000-1000-8000-00805f9b34fb", ["read", "write"], 12),
+        ]
+
+        with self.assertRaisesRegex(
+            ble_common.DemoCharacteristicNotFoundError,
+            "Windows may be using a stale BLE cache",
+        ):
+            ble_common.pick_demo_characteristic(chars)
 
     def test_cli_parser_supports_no_notify_flag(self):
         parser = ble_console.build_parser()
@@ -95,6 +107,14 @@ class BleCommonTests(unittest.TestCase):
         self.assertEqual(
             ble_debugger_gui.MISSING_BLEAK_STATUS,
             "Missing bleak - run install.bat",
+        )
+
+    def test_bleak_client_kwargs_disable_winrt_cached_services(self):
+        kwargs = ble_common.bleak_client_kwargs()
+
+        self.assertEqual(
+            kwargs["winrt"],
+            {"address_type": "public", "use_cached_services": False},
         )
 
 

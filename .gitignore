@@ -6,6 +6,8 @@ sdkconfig
 sdkconfig.old
 __pycache__/
 *.py[cod]
+tools/ble_debugger/.venv/
+test_logs/
 *.log
 *.tmp
 .DS_Store

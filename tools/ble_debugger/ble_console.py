@@ -75,17 +75,25 @@ async def run(args: argparse.Namespace) -> int:
         return 1
 
     print(f"Connecting to {describe_device(target)}...")
-    async with BleakClient(target) as client:
+    async with BleakClient(target, **ble_common.bleak_client_kwargs()) as client:
         if not client.is_connected:
             print("ERROR: BLE client did not report a connected state.")
             return 1
 
         print("Connected.")
         services = await resolve_services(client)
-        print_services(services)
 
         characteristics = list(ble_common.iter_characteristics(services))
-        characteristic = ble_common.pick_demo_characteristic(characteristics)
+        try:
+            characteristic = ble_common.pick_demo_characteristic(characteristics)
+        except ble_common.DemoCharacteristicNotFoundError as exc:
+            print_services(services)
+            print(f"ERROR: {exc}")
+            print(ble_common.demo_characteristic_troubleshooting_text())
+            return 1
+
+        if not args.send_time:
+            print_services(services)
         print(f"Selected demo characteristic: {ble_common.characteristic_summary(characteristic)}")
 
         notify_started = False
@@ -111,9 +119,12 @@ async def run(args: argparse.Namespace) -> int:
         else:
             print("Characteristic does not advertise notify support.")
 
-        data = bytes(await client.read_gatt_char(characteristic))
-        print("Initial read:")
-        print(ble_common.format_payload(data))
+        if args.send_time:
+            print("Initial read skipped for --send-time.")
+        else:
+            data = await ble_common.read_gatt_char_with_retry(client, characteristic)
+            print("Initial read:")
+            print(ble_common.format_payload(data))
 
         if args.send_time:
             write_text = ble_common.current_time_sync_command(tz_offset_min=args.tz_offset_min)
@@ -136,7 +147,7 @@ async def run(args: argparse.Namespace) -> int:
             except asyncio.TimeoutError:
                 print(f"No notify received within {args.notify_timeout:.1f}s.")
 
-        data = bytes(await client.read_gatt_char(characteristic))
+        data = await ble_common.read_gatt_char_with_retry(client, characteristic)
         print("Read after write:")
         print(ble_common.format_payload(data))
         read_text = ble_common.bytes_to_utf8(data)

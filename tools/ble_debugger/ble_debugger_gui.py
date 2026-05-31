@@ -6,6 +6,7 @@ import asyncio
 import queue
 import threading
 import tkinter as tk
+from collections.abc import Awaitable, Callable
 from tkinter import ttk
 
 try:
@@ -28,6 +29,11 @@ MISSING_BLEAK_LOG_MESSAGE = (
     "Recommended: run install.bat, then run_gui.bat."
 )
 MISSING_BLEAK_STATUS = "Missing bleak - run install.bat"
+NOT_CONNECTED_MESSAGE = "Not connected. Use one-shot operation or reconnect."
+
+
+class UserVisibleError(RuntimeError):
+    """An expected operator-facing error that should be logged without a traceback label."""
 
 
 class BleDebuggerApp:
@@ -178,6 +184,9 @@ class BleDebuggerApp:
             future.result()
         except asyncio.CancelledError:
             self.append_log("Operation cancelled.")
+        except UserVisibleError as exc:
+            self.append_log(str(exc))
+            self.status_var.set("Not connected")
         except Exception as exc:
             self.append_log(f"ERROR: {exc.__class__.__name__}: {exc}")
             self.status_var.set("Error")
@@ -193,16 +202,28 @@ class BleDebuggerApp:
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)
         future.add_done_callback(lambda done: self.emit("future", done))
 
-    async def resolve_services(self) -> object:
-        services = getattr(self.client, "services", None)
+    async def resolve_services_for_client(self, client: object) -> object:
+        services = getattr(client, "services", None)
         if services is not None:
             return services
 
-        get_services = getattr(self.client, "get_services", None)
+        get_services = getattr(client, "get_services", None)
         if get_services is None:
             raise RuntimeError("Bleak client does not expose discovered services")
 
         return await get_services()
+
+    async def resolve_services(self) -> object:
+        if self.client is None:
+            raise UserVisibleError(NOT_CONNECTED_MESSAGE)
+        return await self.resolve_services_for_client(self.client)
+
+    def emit_services(self, services: object) -> None:
+        for service in services:
+            service_uuid = getattr(service, "uuid", "unknown")
+            self.emit_log(f"Service: {service_uuid}")
+            for characteristic in getattr(service, "characteristics", []) or []:
+                self.emit_log(f"  Characteristic: {ble_common.characteristic_summary(characteristic)}")
 
     def on_scan(self) -> None:
         self.submit(self.scan_ble())
@@ -222,13 +243,13 @@ class BleDebuggerApp:
         self.submit(self.disconnect_ble())
 
     def on_read(self) -> None:
-        self.submit(self.read_ble())
+        self.submit(self.read_once_ble())
 
     def on_write_ping(self) -> None:
-        self.submit(self.write_ping_ble())
+        self.submit(self.write_ping_once_ble())
 
     def on_send_pc_time(self) -> None:
-        self.submit(self.send_pc_time_ble())
+        self.submit(self.send_pc_time_once_ble())
 
     def on_subscribe_notify(self) -> None:
         self.submit(self.subscribe_notify_ble())
@@ -254,20 +275,29 @@ class BleDebuggerApp:
         self.emit("status", f"Connecting to {name}")
         self.emit_log(f"Connecting to {name} [{address}]...")
 
-        self.client = BleakClient(device)
+        self.client = BleakClient(device, **ble_common.bleak_client_kwargs())
         await self.client.connect()
         if not self.client.is_connected:
             raise RuntimeError("BLE client did not report a connected state")
 
         services = await self.resolve_services()
         characteristics = list(ble_common.iter_characteristics(services))
-        for service in services:
-            service_uuid = getattr(service, "uuid", "unknown")
-            self.emit_log(f"Service: {service_uuid}")
-            for characteristic in getattr(service, "characteristics", []) or []:
-                self.emit_log(f"  Characteristic: {ble_common.characteristic_summary(characteristic)}")
+        self.emit_services(services)
 
-        self.characteristic = ble_common.pick_demo_characteristic(characteristics)
+        try:
+            self.characteristic = ble_common.pick_demo_characteristic(characteristics)
+        except ble_common.DemoCharacteristicNotFoundError as exc:
+            self.characteristic = None
+            self.emit("status", "Demo characteristic not found")
+            self.emit("characteristic", "Characteristic: none")
+            self.emit_log(f"ERROR: {exc}")
+            self.emit_log(ble_common.demo_characteristic_troubleshooting_text())
+            if self.client.is_connected:
+                await self.client.disconnect()
+            self.client = None
+            self.emit_log("Disconnected because the expected demo characteristic was not found.")
+            return
+
         self.emit("status", f"Connected to {name}")
         self.emit(
             "characteristic",
@@ -298,14 +328,128 @@ class BleDebuggerApp:
 
     def require_connection(self) -> tuple[object, object]:
         if self.client is None or not self.client.is_connected:
-            raise RuntimeError("Not connected")
+            raise UserVisibleError(NOT_CONNECTED_MESSAGE)
         if self.characteristic is None:
-            raise RuntimeError("No demo characteristic selected")
+            raise UserVisibleError(NOT_CONNECTED_MESSAGE)
         return self.client, self.characteristic
+
+    async def run_one_shot_ble(
+        self,
+        operation_name: str,
+        operation: Callable[[object, object], Awaitable[None]],
+    ) -> None:
+        await self.disconnect_ble(log_if_idle=False)
+
+        target_name = self.target_name_var.get()
+        self.emit("status", f"{operation_name}: scanning")
+        self.emit_log(f"{operation_name}: scanning for {target_name}...")
+        devices = await BleakScanner.discover(timeout=ble_common.SCAN_TIMEOUT_SECONDS)
+        self.emit("devices", devices)
+
+        device = ble_common.find_device_by_name(devices, target_name)
+        if device is None:
+            self.emit("status", "Target not found")
+            self.emit_log(f"ERROR: Target BLE device '{target_name}' was not found.")
+            return
+
+        name = getattr(device, "name", None) or "<unnamed>"
+        address = getattr(device, "address", "<unknown address>")
+        self.emit("status", f"{operation_name}: connecting")
+        self.emit_log(f"{operation_name}: connecting to {name} [{address}]...")
+
+        client = BleakClient(device, **ble_common.bleak_client_kwargs())
+        self.client = client
+        self.characteristic = None
+        try:
+            await client.connect()
+            if not client.is_connected:
+                raise RuntimeError("BLE client did not report a connected state")
+
+            services = await self.resolve_services_for_client(client)
+            characteristics = list(ble_common.iter_characteristics(services))
+
+            try:
+                characteristic = ble_common.pick_demo_characteristic(characteristics)
+            except ble_common.DemoCharacteristicNotFoundError as exc:
+                self.emit_services(services)
+                self.emit("status", "Demo characteristic not found")
+                self.emit("characteristic", "Characteristic: none")
+                self.emit_log(f"ERROR: {exc}")
+                self.emit_log(ble_common.demo_characteristic_troubleshooting_text())
+                return
+
+            self.characteristic = characteristic
+            self.emit(
+                "characteristic",
+                "Characteristic: " + ble_common.characteristic_summary(characteristic),
+            )
+            self.emit_log("Selected demo characteristic: " + ble_common.characteristic_summary(characteristic))
+            await operation(client, characteristic)
+        finally:
+            self.notify_started = False
+            if getattr(client, "is_connected", False):
+                await client.disconnect()
+            if self.client is client:
+                self.client = None
+                self.characteristic = None
+            self.emit("status", "Disconnected")
+            self.emit("characteristic", "Characteristic: none")
+            self.emit_log(f"{operation_name}: disconnected.")
+
+    async def read_once_ble(self) -> None:
+        await self.run_one_shot_ble("Read", self.read_from_characteristic)
+
+    async def write_ping_once_ble(self) -> None:
+        await self.run_one_shot_ble("Write ping", self.write_ping_to_characteristic)
+
+    async def send_pc_time_once_ble(self) -> None:
+        await self.run_one_shot_ble("Send PC Time", self.send_pc_time_to_characteristic)
+
+    async def read_from_characteristic(self, client: object, characteristic: object) -> None:
+        data = await ble_common.read_gatt_char_with_retry(client, characteristic)
+        self.emit_log("Read:")
+        self.emit_log(ble_common.format_payload(data))
+
+    async def write_ping_to_characteristic(self, client: object, characteristic: object) -> None:
+        text = self.write_text_var.get()
+        data = ble_common.text_to_bytes(text)
+        self.emit_log(f"Write string: {text}")
+        self.emit_log(f"Write HEX: {ble_common.bytes_to_hex(data)}")
+        await client.write_gatt_char(
+            characteristic,
+            data,
+            response=ble_common.uses_write_response(characteristic),
+        )
+        response = await ble_common.read_gatt_char_with_retry(client, characteristic)
+        self.emit_log("Read after write:")
+        self.emit_log(ble_common.format_payload(response))
+        if response == ble_common.text_to_bytes(ble_common.EXPECTED_PONG_TEXT):
+            self.emit_log("Verification OK: write 'ping' returned 'pong'.")
+        else:
+            self.emit_log("WARNING: Read value was not 'pong'.")
+
+    async def send_pc_time_to_characteristic(self, client: object, characteristic: object) -> None:
+        command = ble_common.current_time_sync_command()
+        data = ble_common.text_to_bytes(command)
+        self.emit_log(f"Time sync command: {command}")
+        self.emit_log(f"Write HEX: {ble_common.bytes_to_hex(data)}")
+        await client.write_gatt_char(
+            characteristic,
+            data,
+            response=ble_common.uses_write_response(characteristic),
+        )
+        response = await ble_common.read_gatt_char_with_retry(client, characteristic)
+        self.emit_log("Read after time sync:")
+        self.emit_log(ble_common.format_payload(response))
+        response_text = ble_common.bytes_to_utf8(response)
+        if response_text.startswith("TIME_OK:"):
+            self.emit_log("Verification OK: time sync returned TIME_OK.")
+        else:
+            self.emit_log("WARNING: Time sync did not return TIME_OK.")
 
     async def read_ble(self) -> None:
         client, characteristic = self.require_connection()
-        data = bytes(await client.read_gatt_char(characteristic))
+        data = await ble_common.read_gatt_char_with_retry(client, characteristic)
         self.emit_log("Read:")
         self.emit_log(ble_common.format_payload(data))
 
@@ -333,7 +477,7 @@ class BleDebuggerApp:
             data,
             response=ble_common.uses_write_response(characteristic),
         )
-        response = bytes(await client.read_gatt_char(characteristic))
+        response = await ble_common.read_gatt_char_with_retry(client, characteristic)
         self.emit_log("Read after time sync:")
         self.emit_log(ble_common.format_payload(response))
         response_text = ble_common.bytes_to_utf8(response)

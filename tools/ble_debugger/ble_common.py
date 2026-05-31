@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import Iterable, Sequence
 
@@ -14,10 +15,27 @@ DEFAULT_READ_TEXT = "hello from esp32s3"
 # UUID bytes little-endian, so this is the client-visible UUID string.
 DEMO_SERVICE_UUID = "9ecadc24-0ee5-a9e0-93f3-a3b50100406e"
 DEMO_CHARACTERISTIC_UUID = "9ecadc24-0ee5-a9e0-93f3-a3b50200406e"
+DEMO_CHARACTERISTIC_NOT_FOUND_MESSAGE = (
+    f"Demo characteristic {DEMO_CHARACTERISTIC_UUID} was not found. "
+    "Windows may be using a stale BLE cache, or the ESP32 firmware is not the expected build."
+)
+DEMO_CHARACTERISTIC_TROUBLESHOOTING = (
+    "Close all BLE clients.",
+    f"Remove the paired {TARGET_DEVICE_NAME} device from Windows Bluetooth settings.",
+    "Turn Windows Bluetooth off and on.",
+    "Power-cycle the ESP32.",
+    "Confirm the board is flashed with the feature/ble-time-sync firmware.",
+)
 
 SCAN_TIMEOUT_SECONDS = 8.0
 NOTIFY_WAIT_SECONDS = 3.0
+GATT_READ_RETRIES = 3
+GATT_READ_RETRY_DELAY_SECONDS = 0.5
 TIME_COMMAND_PREFIX = "TIME"
+
+
+class DemoCharacteristicNotFoundError(ValueError):
+    """Raised when the expected ESP32-S3 demo GATT characteristic is absent."""
 
 
 def bytes_to_hex(data: bytes | bytearray | memoryview) -> str:
@@ -36,6 +54,33 @@ def bytes_to_utf8(data: bytes | bytearray | memoryview) -> str:
 
 def text_to_bytes(text: str) -> bytes:
     return text.encode("utf-8")
+
+
+def bleak_client_kwargs() -> dict[str, object]:
+    """Return BleakClient options shared by the CLI and GUI tools."""
+    return {"winrt": {"address_type": "public", "use_cached_services": False}}
+
+
+async def read_gatt_char_with_retry(
+    client: object,
+    characteristic: object,
+    *,
+    retries: int = GATT_READ_RETRIES,
+    delay_seconds: float = GATT_READ_RETRY_DELAY_SECONDS,
+) -> bytes:
+    last_exc: Exception | None = None
+    for attempt in range(retries):
+        try:
+            return bytes(await client.read_gatt_char(characteristic))
+        except Exception as exc:
+            last_exc = exc
+            if attempt + 1 >= retries:
+                raise
+            await asyncio.sleep(delay_seconds)
+
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError("GATT read retry count must be at least 1")
 
 
 def local_tz_offset_minutes(now: datetime | None = None) -> int:
@@ -94,20 +139,33 @@ def characteristic_summary(characteristic: object) -> str:
     return f"{uuid} handle={characteristic_handle(characteristic)} props=[{props}]"
 
 
+def demo_characteristic_troubleshooting_text() -> str:
+    lines = ["Troubleshooting:"]
+    lines.extend(f"- {line}" for line in DEMO_CHARACTERISTIC_TROUBLESHOOTING)
+    return "\n".join(lines)
+
+
 def iter_characteristics(services: Iterable[object]) -> Iterable[object]:
     for service in services:
         for characteristic in getattr(service, "characteristics", []) or []:
             yield characteristic
 
 
-def pick_demo_characteristic(characteristics: Sequence[object]) -> object:
+def pick_demo_characteristic(characteristics: Sequence[object], *, allow_fallback: bool = False) -> object:
     """Pick the demo characteristic from Bleak characteristics.
 
-    Preference order:
-    1. the known ESP32-S3 demo characteristic UUID
-    2. read + write + notify
-    3. read + write, including write-without-response
+    By default, only the known ESP32-S3 demo characteristic UUID is accepted.
+    Fallback selection is intentionally opt-in because Windows can expose only
+    standard GATT characteristics from stale cache state.
     """
+    for characteristic in characteristics:
+        uuid = str(getattr(characteristic, "uuid", "")).lower()
+        if uuid == DEMO_CHARACTERISTIC_UUID:
+            return characteristic
+
+    if not allow_fallback:
+        raise DemoCharacteristicNotFoundError(DEMO_CHARACTERISTIC_NOT_FOUND_MESSAGE)
+
     best = None
     best_score = -1
 
@@ -130,7 +188,7 @@ def pick_demo_characteristic(characteristics: Sequence[object]) -> object:
             best_score = score
 
     if best is None:
-        raise ValueError("No characteristic with read/write properties was found")
+        raise DemoCharacteristicNotFoundError(DEMO_CHARACTERISTIC_NOT_FOUND_MESSAGE)
 
     return best
 
