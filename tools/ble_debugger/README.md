@@ -11,16 +11,38 @@ The target firmware behavior is:
 - `pong` HEX: `70 6F 6E 67`
 - Write `TIME:<unix_epoch_seconds>:<tz_offset_minutes>` and read `TIME_OK:<formatted_time>`
 
+## Recommended Windows Use
+
+1. Double click `install.bat`
+2. Double click `run_gui.bat`
+
+`install.bat` creates a local `.venv` and installs the required Python packages there. `run_gui.bat` always uses that `.venv`, so it does not depend on whichever Python happens to be the Windows default.
+
 ## Install
 
-Use Python on Windows, then install the BLE dependency:
+Recommended:
+
+```text
+install.bat
+```
+
+Manual equivalent:
 
 ```powershell
 cd D:\ESP32_Workspace\esp32s3_wireless_base\tools\ble_debugger
-pip install -r requirements.txt
+.venv\Scripts\python.exe -m pip install --upgrade pip
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
 ## Run The CLI
+
+One-click PC time sync:
+
+```text
+run_console.bat
+```
+
+Manual CLI:
 
 ```powershell
 python ble_console.py
@@ -56,6 +78,14 @@ The baseline verification is `write ping -> read pong`. Notify is useful when th
 
 ## Run The GUI
 
+Recommended:
+
+```text
+run_gui.bat
+```
+
+Manual GUI:
+
 ```powershell
 python ble_debugger_gui.py
 ```
@@ -72,6 +102,20 @@ The GUI provides:
 - `Clear Log`
 
 It shows scanned devices, connection state, selected characteristic UUID and handle, read data as HEX and UTF-8, time sync command data as HEX and UTF-8, and notify data as HEX and UTF-8.
+
+## Package The GUI EXE
+
+After running `install.bat`, package a single-file Windows GUI executable:
+
+```text
+package_exe.bat
+```
+
+The output is:
+
+```text
+dist\ESP32S3_BLE_Debugger.exe
+```
 
 ## Use
 
@@ -161,17 +205,33 @@ The firmware saves the received epoch and its monotonic timer value, then comput
 
 ### Python Cannot Import Bleak
 
-Run:
+The GUI may show:
 
-```powershell
-pip install -r requirements.txt
+```text
+ERROR: Python package 'bleak' is not installed.
+Recommended: run install.bat, then run_gui.bat.
 ```
 
-If multiple Python versions are installed, use the same interpreter for install and run:
+This usually happens on Windows when:
+
+- Multiple Python versions are installed.
+- The GUI was started by a Python environment that does not have `bleak`.
+- `pip install bleak` was run for a different Python than the one launching the GUI.
+
+Recommended fix:
+
+```text
+install.bat
+run_gui.bat
+```
+
+The `.venv` created by `install.bat` fixes the dependency environment for the debugger.
+
+Manual fix:
 
 ```powershell
-python -m pip install -r requirements.txt
-python ble_console.py
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe ble_debugger_gui.py
 ```
 
 ### Windows Shows Old Services

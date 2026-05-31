@@ -23,6 +23,13 @@ except ImportError:  # pragma: no cover - used when running this file directly
     import ble_common
 
 
+MISSING_BLEAK_LOG_MESSAGE = (
+    "ERROR: Python package 'bleak' is not installed.\n"
+    "Recommended: run install.bat, then run_gui.bat."
+)
+MISSING_BLEAK_STATUS = "Missing bleak - run install.bat"
+
+
 class BleDebuggerApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
@@ -50,11 +57,8 @@ class BleDebuggerApp:
         self.root.after(100, self.poll_ui_queue)
 
         if BLEAK_IMPORT_ERROR is not None:
-            self.emit_log(
-                "ERROR: Python package 'bleak' is not installed. "
-                "Run: pip install -r requirements.txt"
-            )
-            self.status_var.set("Missing bleak")
+            self.emit_log(MISSING_BLEAK_LOG_MESSAGE)
+            self.status_var.set(MISSING_BLEAK_STATUS)
 
     def build_ui(self) -> None:
         main = ttk.Frame(self.root, padding=10)
@@ -183,10 +187,7 @@ class BleDebuggerApp:
             close = getattr(coro, "close", None)
             if close is not None:
                 close()
-            self.emit_log(
-                "ERROR: Python package 'bleak' is not installed. "
-                "Run: pip install -r requirements.txt"
-            )
+            self.emit_log(MISSING_BLEAK_LOG_MESSAGE)
             return
 
         future = asyncio.run_coroutine_threadsafe(coro, self.loop)

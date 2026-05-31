@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import ble_common
 import ble_console
+import ble_debugger_gui
 
 
 def fake_char(uuid, properties, handle=7):
@@ -84,6 +85,17 @@ class BleCommonTests(unittest.TestCase):
 
         self.assertTrue(args.send_time)
         self.assertEqual(args.tz_offset_min, 480)
+
+    def test_gui_missing_bleak_message_points_to_windows_scripts(self):
+        self.assertEqual(
+            ble_debugger_gui.MISSING_BLEAK_LOG_MESSAGE,
+            "ERROR: Python package 'bleak' is not installed.\n"
+            "Recommended: run install.bat, then run_gui.bat.",
+        )
+        self.assertEqual(
+            ble_debugger_gui.MISSING_BLEAK_STATUS,
+            "Missing bleak - run install.bat",
+        )
 
 
 if __name__ == "__main__":
