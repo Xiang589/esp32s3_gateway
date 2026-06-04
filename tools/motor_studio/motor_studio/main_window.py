@@ -3,12 +3,13 @@ from __future__ import annotations
 import struct
 import time
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QMessageBox, QSplitter, QTabWidget, QVBoxLayout, QWidget
 
 from motor_studio.models.app_settings import AppSettings
+from motor_studio.control_policy import is_allowed_when_fault_latched
 from motor_studio.models.motor_state import MotorMode, MotorState, decode_status_payload
-from motor_studio.protocol.motor_protocol import CommandType, Frame, FrameCodec
+from motor_studio.protocol.motor_protocol import CommandType, Frame, FrameCodec, NackReason
 from motor_studio.transport.base import TransportBase
 from motor_studio.transport.mock_transport import MockTransport
 from motor_studio.transport.serial_transport import SerialTransport
@@ -21,6 +22,13 @@ from motor_studio.widgets.telemetry_panel import TelemetryPanel
 from motor_studio.widgets.tuning_panel import TuningPanel
 
 
+class _TransportSignalBridge(QObject):
+    frame_received = Signal(object)
+    error_received = Signal(str)
+    log_received = Signal(str)
+    disconnected = Signal(str)
+
+
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
@@ -31,6 +39,7 @@ class MainWindow(QMainWindow):
         self.state = MotorState()
         self._last_apply_time = 0.0
         self._fault_latched = False
+        self._transport_bridge = _TransportSignalBridge(self)
 
         self.connection_panel = ConnectionPanel(self.settings)
         self.control_panel = ControlPanel(self.settings)
@@ -45,6 +54,7 @@ class MainWindow(QMainWindow):
 
         self._build_layout()
         self._wire_signals()
+        self._wire_transport_bridge()
         self._apply_styles()
         self._set_safe_state()
 
@@ -89,6 +99,12 @@ class MainWindow(QMainWindow):
         cp.forward_step_button.clicked.connect(lambda: self._jog_rpm(1))
         cp.forward_fast_button.clicked.connect(lambda: self._jog_rpm(5))
 
+    def _wire_transport_bridge(self) -> None:
+        self._transport_bridge.frame_received.connect(self._on_frame)
+        self._transport_bridge.error_received.connect(self._on_error)
+        self._transport_bridge.log_received.connect(self._log)
+        self._transport_bridge.disconnected.connect(self._on_transport_disconnected)
+
     def _apply_styles(self) -> None:
         self.setStyleSheet(
             """
@@ -119,9 +135,10 @@ class MainWindow(QMainWindow):
                 self._log("WebSocket transport is reserved for a later phase.")
                 return
 
-            transport.on_frame_received = self._on_frame
-            transport.on_error = self._on_error
-            transport.on_log = self._log
+            transport.on_frame_received = self._transport_bridge.frame_received.emit
+            transport.on_error = self._transport_bridge.error_received.emit
+            transport.on_log = self._transport_bridge.log_received.emit
+            transport.on_disconnected = self._transport_bridge.disconnected.emit
             self.connection_panel.set_connected(False, "Connecting")
             transport.connect()
         except Exception as exc:  # noqa: BLE001 - GUI boundary reports transport failures.
@@ -136,6 +153,7 @@ class MainWindow(QMainWindow):
         self.control_panel.set_connected(True)
         self.status_timer.start()
         self._log(f"{transport_name} transport connected")
+        self._send_simple(CommandType.PING)
 
     def _disconnect_transport(self) -> None:
         if self.transport is not None:
@@ -157,8 +175,8 @@ class MainWindow(QMainWindow):
         if self.transport is None or not self.transport.is_connected():
             self._log("Command ignored: not connected")
             return
-        if self._fault_latched and not bypass_fault:
-            self._log("Command blocked: CLEAR FAULT is required after ESTOP or fault")
+        if self._fault_latched and not bypass_fault and not is_allowed_when_fault_latched(command):
+            self._log(f"Command blocked while fault latched: {command.name} requires CLEAR_FAULT")
             return
 
         request = self.codec.build_command(command, payload)
@@ -220,12 +238,14 @@ class MainWindow(QMainWindow):
             snapshot.tx_count = self.state.tx_count
             snapshot.last_rx_time = self.state.last_rx_time
             snapshot.last_tx_time = self.state.last_tx_time
-            snapshot.protocol_error_count = self.state.protocol_error_count
+            snapshot.protocol_error_count += self.state.protocol_error_count
             self.state = snapshot
-            link_state = "STM32 Alive" if snapshot.link_alive else "Connected"
+            link_state = "Gateway Alive" if snapshot.link_alive else "Connected"
             if snapshot.fault_flags:
                 link_state = "Fault"
                 self._fault_latched = True
+            if snapshot.protocol_error_count:
+                self._log(f"STATUS_REPORT protocol_errors={snapshot.protocol_error_count}")
             self.connection_panel.set_connected(True, link_state)
             self.control_panel.set_connected(True, faulted=self._fault_latched)
             self.telemetry_panel.update_state(self.state)
@@ -233,9 +253,9 @@ class MainWindow(QMainWindow):
         elif frame.command == CommandType.ACK:
             self._log(f"RX ACK seq={frame.sequence} payload={frame.payload.hex()}")
         elif frame.command == CommandType.NACK:
-            self._log(f"RX NACK seq={frame.sequence} payload={frame.payload.hex()}")
+            self._log(f"RX NACK seq={frame.sequence} {self._format_nack(frame)}")
         elif frame.command == CommandType.PONG:
-            self.connection_panel.set_connected(True, "STM32 Alive")
+            self.connection_panel.set_connected(True, "Gateway Alive")
             self._log(f"RX PONG seq={frame.sequence}")
         else:
             self._log(f"RX {frame.command.name} seq={frame.sequence} len={len(frame.payload)}")
@@ -245,6 +265,28 @@ class MainWindow(QMainWindow):
         self.connection_panel.set_connected(self.transport is not None, "Fault")
         self.telemetry_panel.update_state(self.state)
         self._log(f"ERROR {message}")
+
+    def _on_transport_disconnected(self, message: str) -> None:
+        if self.transport is not None:
+            self._log(message)
+        self.transport = None
+        self.status_timer.stop()
+        self._set_safe_state()
+
+    def _format_nack(self, frame: Frame) -> str:
+        command = "unknown"
+        reason = "unknown"
+        if frame.payload:
+            try:
+                command = CommandType(frame.payload[0]).name
+            except ValueError:
+                command = f"0x{frame.payload[0]:02X}"
+        if len(frame.payload) >= 2:
+            try:
+                reason = NackReason(frame.payload[1]).name
+            except ValueError:
+                reason = f"reason=0x{frame.payload[1]:02X}"
+        return f"command={command} reason={reason} payload={frame.payload.hex()}"
 
     def _log(self, message: str) -> None:
         self.log_panel.append_log(message)

@@ -17,6 +17,11 @@ static const board_config_t s_config = {
     .status_led_gpio = BOARD_CONFIG_STATUS_LED_GPIO,
     .boot_button_gpio = BOARD_CONFIG_BOOT_BUTTON_GPIO,
     .wifi_default_mode = BOARD_CONFIG_WIFI_DEFAULT_MODE,
+    .wifi_ap_ssid = BOARD_CONFIG_WIFI_AP_SSID,
+    .wifi_ap_password = BOARD_CONFIG_WIFI_AP_PASSWORD,
+    .wifi_ap_channel = BOARD_CONFIG_WIFI_AP_CHANNEL,
+    .wifi_ap_max_connections = BOARD_CONFIG_WIFI_AP_MAX_CONNECTIONS,
+    .tcp_port = BOARD_CONFIG_TCP_PORT,
     .ble_default_enabled = BOARD_CONFIG_BLE_DEFAULT_ENABLED,
     .device_name = BOARD_CONFIG_DEVICE_NAME,
 };

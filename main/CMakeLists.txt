@@ -9,4 +9,5 @@ idf_component_register(
         stm32_uart
         wifi_manager
         ble_manager
+        tcp_server
 )

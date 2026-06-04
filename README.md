@@ -1,5 +1,44 @@
 # esp32-motor-gateway
 
+## Current Wi-Fi TCP and BLE diagnostic bring-up
+
+This stage adds a first Wi-Fi TCP path from PC Motor Studio to the ESP32-S3 Gateway. The ESP32 remains a wireless gateway and protocol converter only. It does not run FOC, speed loops, position loops, PWM generation, or any other real-time motor control. STM32 remains the real-time motor controller.
+
+Default ESP32 network settings:
+
+- SoftAP SSID: `esp32s3-gateway`
+- SoftAP password: `esp32gateway`
+- SoftAP default IP: ESP-IDF default AP address, normally `192.168.4.1`
+- TCP port: `3333`
+- BLE device name: `esp32s3-gateway`
+
+Build, flash, and monitor:
+
+```powershell
+idf.py set-target esp32s3
+idf.py build
+idf.py flash monitor
+```
+
+Motor Studio TCP flow:
+
+```powershell
+python tools/motor_studio/run.py
+```
+
+Select `TCP`, use host `192.168.4.1`, port `3333`, then click Connect. Motor Studio sends `PING`, expects `PONG`, then polls `GET_STATUS` at the configured low-rate interval. If STM32 has not reported a valid UART frame, motion commands are rejected with `NACK` reason `STM32_OFFLINE` by the ESP32 TCP server, or blocked by the UI after offline status is latched. This is intentional and avoids pretending that a motor command succeeded.
+
+BLE diagnostic verification:
+
+- Use nRF Connect, LightBlue, or another BLE tool.
+- Scan for `esp32s3-gateway`.
+- Connect to the device.
+- Read the Gateway Status characteristic for short JSON text with `wifi`, `client`, `stm32`, `fault`, and `up` fields.
+- Enable notify on the Heartbeat characteristic to receive a 1 Hz counter.
+- Optionally write `PING` or `GET_STATUS` to the Command characteristic. Motion commands are not accepted over BLE.
+
+Generated build artifacts such as `build/`, `sdkconfig`, `sdkconfig.old`, and flashing outputs are local-only and should not be committed.
+
 ## PC Motor Studio Prototype
 
 The first-phase desktop control prototype lives in `tools/motor_studio`. It provides a PySide6 UI, MockTransport demo mode, and the Python version of the ESP32 Gateway framed protocol for future PC -> ESP32 -> STM32 integration.

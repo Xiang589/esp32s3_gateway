@@ -17,10 +17,13 @@ class TcpTransport(TransportBase):
         self._decoder = FrameDecoder()
         self._codec = FrameCodec()
         self._stop_reader = threading.Event()
+        self._socket_lock = threading.Lock()
 
     def connect(self) -> None:
-        self._socket = socket.create_connection((self.host, self.port), timeout=3.0)
-        self._socket.settimeout(0.5)
+        sock = socket.create_connection((self.host, self.port), timeout=3.0)
+        sock.settimeout(0.5)
+        with self._socket_lock:
+            self._socket = sock
         self._stop_reader.clear()
         self._reader_thread = threading.Thread(target=self._reader_loop, name="tcp-transport-rx", daemon=True)
         self._reader_thread.start()
@@ -28,33 +31,70 @@ class TcpTransport(TransportBase):
 
     def disconnect(self) -> None:
         self._stop_reader.set()
-        if self._socket is not None:
+        sock = self._detach_socket()
+        if sock is not None:
             try:
-                self._socket.close()
-            finally:
-                self._socket = None
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
+        if self._reader_thread is not None and self._reader_thread is not threading.current_thread():
+            self._reader_thread.join(timeout=1.0)
         self._emit_log("TCP disconnected")
+        self._emit_disconnected("TCP disconnected")
 
     def is_connected(self) -> bool:
-        return self._socket is not None
+        with self._socket_lock:
+            return self._socket is not None
 
     def send_frame(self, frame: Frame) -> None:
-        if self._socket is None:
+        with self._socket_lock:
+            sock = self._socket
+        if sock is None:
             self._emit_error("TCP transport is disconnected")
             return
-        self._socket.sendall(self._codec.encode(frame))
+        try:
+            sock.sendall(self._codec.encode(frame))
+        except OSError as exc:
+            self._mark_disconnected(f"TCP send error: {exc}", is_error=True)
 
     def _reader_loop(self) -> None:
-        assert self._socket is not None
         while not self._stop_reader.is_set():
+            with self._socket_lock:
+                sock = self._socket
+            if sock is None:
+                break
             try:
-                data = self._socket.recv(256)
+                data = sock.recv(256)
                 if not data:
+                    self._mark_disconnected("TCP remote disconnected")
                     break
                 for frame in self._decoder.feed(data):
                     self._emit_frame(frame)
             except socket.timeout:
                 continue
             except OSError as exc:
-                self._emit_error(f"TCP receive error: {exc}")
+                if not self._stop_reader.is_set():
+                    self._mark_disconnected(f"TCP receive error: {exc}", is_error=True)
                 break
+
+    def _detach_socket(self) -> socket.socket | None:
+        with self._socket_lock:
+            sock = self._socket
+            self._socket = None
+        return sock
+
+    def _mark_disconnected(self, message: str, is_error: bool = False) -> None:
+        sock = self._detach_socket()
+        if sock is not None:
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            sock.close()
+        if is_error:
+            self._emit_error(message)
+            self._emit_log("TCP disconnected")
+        else:
+            self._emit_log(message)
+        self._emit_disconnected(message)

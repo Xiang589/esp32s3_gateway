@@ -16,11 +16,13 @@ class SerialTransport(TransportBase):
         self._decoder = FrameDecoder()
         self._codec = FrameCodec()
         self._stop_reader = threading.Event()
+        self._serial_lock = threading.Lock()
 
     def connect(self) -> None:
         import serial
 
-        self._serial = serial.Serial(self.port, self.baudrate, timeout=0.2)
+        with self._serial_lock:
+            self._serial = serial.Serial(self.port, self.baudrate, timeout=0.2)
         self._stop_reader.clear()
         self._reader_thread = threading.Thread(target=self._reader_loop, name="serial-transport-rx", daemon=True)
         self._reader_thread.start()
@@ -28,25 +30,63 @@ class SerialTransport(TransportBase):
 
     def disconnect(self) -> None:
         self._stop_reader.set()
-        if self._serial is not None:
+        with self._serial_lock:
+            serial_port = self._serial
+            self._serial = None
+        if serial_port is not None:
             try:
-                self._serial.close()
-            finally:
-                self._serial = None
+                serial_port.close()
+            except Exception as exc:  # noqa: BLE001 - serial driver exceptions vary by backend.
+                self._emit_error(f"Serial close error: {exc}")
+        if self._reader_thread is not None and self._reader_thread is not threading.current_thread():
+            self._reader_thread.join(timeout=1.0)
         self._emit_log("Serial disconnected")
+        self._emit_disconnected("Serial disconnected")
 
     def is_connected(self) -> bool:
-        return self._serial is not None and bool(self._serial.is_open)
+        with self._serial_lock:
+            return self._serial is not None and bool(self._serial.is_open)
 
     def send_frame(self, frame: Frame) -> None:
-        if self._serial is None:
+        with self._serial_lock:
+            serial_port = self._serial
+        if serial_port is None:
             self._emit_error("Serial transport is disconnected")
             return
-        self._serial.write(self._codec.encode(frame))
+        try:
+            serial_port.write(self._codec.encode(frame))
+        except Exception as exc:  # noqa: BLE001 - serial driver exceptions vary by backend.
+            self._mark_disconnected(f"Serial write error: {exc}", is_error=True)
 
     def _reader_loop(self) -> None:
-        while not self._stop_reader.is_set() and self._serial is not None:
-            data = self._serial.read(256)
-            if data:
-                for frame in self._decoder.feed(data):
-                    self._emit_frame(frame)
+        while not self._stop_reader.is_set():
+            with self._serial_lock:
+                serial_port = self._serial
+            if serial_port is None or not bool(serial_port.is_open):
+                if not self._stop_reader.is_set():
+                    self._mark_disconnected("Serial disconnected")
+                break
+            try:
+                data = serial_port.read(256)
+                if data:
+                    for frame in self._decoder.feed(data):
+                        self._emit_frame(frame)
+            except Exception as exc:  # noqa: BLE001 - serial driver exceptions vary by backend.
+                if not self._stop_reader.is_set():
+                    self._mark_disconnected(f"Serial read error: {exc}", is_error=True)
+                break
+
+    def _mark_disconnected(self, message: str, is_error: bool = False) -> None:
+        with self._serial_lock:
+            serial_port = self._serial
+            self._serial = None
+        if serial_port is not None:
+            try:
+                serial_port.close()
+            except Exception:
+                pass
+        if is_error:
+            self._emit_error(message)
+        else:
+            self._emit_log(message)
+        self._emit_disconnected(message)

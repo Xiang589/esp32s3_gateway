@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-#define BOARD_CONFIG_DEVICE_NAME "esp32-motor-gateway"
+#define BOARD_CONFIG_DEVICE_NAME "esp32s3-gateway"
 
 #define BOARD_CONFIG_STM32_UART_PORT UART_NUM_1
 /* TODO: Confirm the actual ESP32-S3 board wiring before replacing GPIO_NUM_NC. */
@@ -30,8 +30,13 @@ extern "C" {
 #define BOARD_CONFIG_STATUS_LED_GPIO GPIO_NUM_NC
 #define BOARD_CONFIG_BOOT_BUTTON_GPIO GPIO_NUM_NC
 
-#define BOARD_CONFIG_WIFI_DEFAULT_MODE WIFI_MODE_STA
-#define BOARD_CONFIG_BLE_DEFAULT_ENABLED false
+#define BOARD_CONFIG_WIFI_DEFAULT_MODE WIFI_MODE_AP
+#define BOARD_CONFIG_WIFI_AP_SSID "esp32s3-gateway"
+#define BOARD_CONFIG_WIFI_AP_PASSWORD "esp32gateway"
+#define BOARD_CONFIG_WIFI_AP_CHANNEL 1
+#define BOARD_CONFIG_WIFI_AP_MAX_CONNECTIONS 4
+#define BOARD_CONFIG_TCP_PORT 3333
+#define BOARD_CONFIG_BLE_DEFAULT_ENABLED true
 
 typedef struct {
     uart_port_t stm32_uart_port;
@@ -46,6 +51,11 @@ typedef struct {
     gpio_num_t status_led_gpio;
     gpio_num_t boot_button_gpio;
     wifi_mode_t wifi_default_mode;
+    const char *wifi_ap_ssid;
+    const char *wifi_ap_password;
+    uint8_t wifi_ap_channel;
+    uint8_t wifi_ap_max_connections;
+    uint16_t tcp_port;
     bool ble_default_enabled;
     const char *device_name;
 } board_config_t;

@@ -31,7 +31,7 @@ class ControlPanel(QGroupBox):
         self.apply_button = QPushButton("Apply")
 
         self.mode_combo = QComboBox()
-        self.mode_combo.addItems([mode.name for mode in MotorMode])
+        self.mode_combo.addItems([mode.name for mode in MotorMode if mode != MotorMode.UNKNOWN])
         self.duty_spin = QSpinBox()
         self.duty_spin.setRange(0, settings.max_duty)
         self.foc_voltage_spin = QDoubleSpinBox()
@@ -95,9 +95,6 @@ class ControlPanel(QGroupBox):
     def set_connected(self, connected: bool, faulted: bool = False) -> None:
         for button in (
             self.start_button,
-            self.stop_button,
-            self.get_status_button,
-            self.ping_button,
             self.apply_button,
             self.reverse_fast_button,
             self.reverse_step_button,
@@ -106,5 +103,7 @@ class ControlPanel(QGroupBox):
             self.forward_fast_button,
         ):
             button.setEnabled(connected and not faulted)
+        for button in (self.stop_button, self.get_status_button, self.ping_button):
+            button.setEnabled(connected)
         self.clear_fault_button.setEnabled(connected)
         self.estop_button.setEnabled(connected)

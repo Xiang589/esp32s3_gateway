@@ -13,6 +13,7 @@ class TransportBase:
         self.on_frame_received: FrameCallback | None = None
         self.on_error: TextCallback | None = None
         self.on_log: TextCallback | None = None
+        self.on_disconnected: TextCallback | None = None
 
     def connect(self) -> None:
         raise NotImplementedError
@@ -37,3 +38,7 @@ class TransportBase:
     def _emit_log(self, message: str) -> None:
         if self.on_log is not None:
             self.on_log(message)
+
+    def _emit_disconnected(self, message: str) -> None:
+        if self.on_disconnected is not None:
+            self.on_disconnected(message)

@@ -10,6 +10,7 @@ from motor_studio.protocol.motor_protocol import (
     Frame,
     FrameCodec,
     FrameDecoder,
+    NackReason,
     ProtocolError,
     encode_frame,
 )
@@ -68,3 +69,11 @@ def test_codec_assigns_sequence_and_matches_ack():
     assert command_frame.sequence == 0
     assert codec.build_command(CommandType.STOP).sequence == 1
     assert codec.match_ack(ack_frame, command_frame) is True
+
+
+def test_protocol_command_and_nack_reason_values_match_gateway_contract():
+    assert CommandType.SET_FOC_VOLTAGE == 0x0F
+    assert NackReason.FAULT_LATCHED == 1
+    assert NackReason.STM32_OFFLINE == 2
+    assert NackReason.UNSUPPORTED_COMMAND == 3
+    assert NackReason.INVALID_PAYLOAD == 4

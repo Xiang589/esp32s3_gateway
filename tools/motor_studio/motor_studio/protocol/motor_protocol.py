@@ -37,6 +37,14 @@ class CommandType(IntEnum):
     SET_FOC_VOLTAGE = 0x0F
 
 
+class NackReason(IntEnum):
+    FAULT_LATCHED = 1
+    STM32_OFFLINE = 2
+    UNSUPPORTED_COMMAND = 3
+    INVALID_PAYLOAD = 4
+    UART_QUEUE_FULL = 5
+
+
 class ProtocolErrorCode(IntEnum):
     PAYLOAD_TOO_LONG = 1
     BUFFER_TOO_SHORT = 2

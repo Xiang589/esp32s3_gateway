@@ -1,5 +1,42 @@
 # ESP32 Gateway Architecture
 
+## Current Wi-Fi TCP server
+
+The first Wi-Fi implementation uses SoftAP mode for lab bring-up without a router:
+
+- SSID: `esp32s3-gateway`
+- Password: `esp32gateway`
+- Expected AP IP: `192.168.4.1`
+- TCP port: `3333`
+
+The `tcp_server` component accepts one PC client at a time and feeds the byte stream into the existing `motor_protocol` decoder. The server responds to `PING` with `PONG` and to `GET_STATUS` with a gateway status payload. `ESTOP` and `STOP` are accepted by the gateway even when STM32 is offline. Motion commands are never reported as successful when STM32 is offline; they receive `NACK` reason `STM32_OFFLINE`.
+
+When STM32 has reported a valid UART frame, motion commands can be queued to `stm32_uart_send_frame()`. The current TCP ACK means "queued by the gateway"; full pass-through of STM32 ACK/NACK back to the PC is still future work and is logged as such.
+
+The gateway status report combines wireless and UART state:
+
+- Wi-Fi ready
+- PC client connected
+- STM32 UART link alive
+- motor mode and state from the status cache
+- fault flags, including the STM32 offline placeholder
+- target/current RPM and position placeholders
+- angle, voltage, and temperature placeholders
+- protocol error count
+- last UART RX/TX ticks
+
+## Current BLE diagnostic service
+
+BLE is diagnostic-only. It is not a real-time control path.
+
+The `ble_manager` component starts a minimal NimBLE GATT peripheral named `esp32s3-gateway` with:
+
+- Gateway Status characteristic: read short JSON text for `wifi`, `client`, `stm32`, `fault`, and uptime.
+- Heartbeat characteristic: read and notify a 1 Hz `hb=<count>` text value.
+- Command characteristic: write accepts only `PING` and `GET_STATUS` as diagnostic text commands. Motion commands are rejected.
+
+The BLE connected bit is tracked in `gateway_core`. BLE must not be used to send `START` or target-setting motor commands in this stage.
+
 ## 系统架构
 
 ```text

@@ -11,7 +11,8 @@ from motor_studio.models.motor_state import (
     MotorState,
     encode_status_payload,
 )
-from motor_studio.protocol.motor_protocol import CommandType, Frame, VERSION
+from motor_studio.control_policy import is_allowed_when_fault_latched
+from motor_studio.protocol.motor_protocol import CommandType, Frame, NackReason, VERSION
 from motor_studio.transport.base import TransportBase
 
 
@@ -38,8 +39,10 @@ class MockTransport(TransportBase):
         self._connected = False
         self._started = False
         self.state.link_alive = False
+        self.state.client_connected = False
         self.state.motor_state = MotorRunState.IDLE
         self._emit_log("Mock transport disconnected")
+        self._emit_disconnected("Mock transport disconnected")
 
     def is_connected(self) -> bool:
         return self._connected
@@ -51,6 +54,12 @@ class MockTransport(TransportBase):
 
         self.state.note_tx()
         command = frame.command
+
+        if (
+            self.state.fault_flags or self.state.motor_state == MotorRunState.ESTOPPED
+        ) and not is_allowed_when_fault_latched(command):
+            self._nack(frame, reason=NackReason.FAULT_LATCHED)
+            return
 
         if command == CommandType.PING:
             self._emit_frame(Frame(VERSION, CommandType.PONG, frame.sequence, b""))
@@ -74,10 +83,6 @@ class MockTransport(TransportBase):
             self._ack(frame)
             return
 
-        if self.state.fault_flags and command == CommandType.START:
-            self._nack(frame, reason=1)
-            return
-
         if command == CommandType.START:
             self._started = True
             self.state.motor_state = MotorRunState.RUNNING
@@ -92,7 +97,11 @@ class MockTransport(TransportBase):
             return
 
         if command == CommandType.SET_MODE and len(frame.payload) >= 1:
-            self.state.motor_mode = MotorMode(frame.payload[0])
+            try:
+                self.state.motor_mode = MotorMode(frame.payload[0])
+            except ValueError:
+                self._nack(frame, reason=NackReason.INVALID_PAYLOAD)
+                return
             self._ack(frame)
             return
 
@@ -127,7 +136,7 @@ class MockTransport(TransportBase):
             self._ack(frame)
             return
 
-        self._nack(frame, reason=2)
+        self._nack(frame, reason=NackReason.UNSUPPORTED_COMMAND)
 
     def poll_status(self) -> None:
         if not self._connected:

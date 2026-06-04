@@ -1,5 +1,68 @@
 # UART Protocol Draft
 
+## Current command values
+
+These values are shared by the Python PC code, ESP32 C code, and this document:
+
+| Value | Name |
+| --- | --- |
+| `0x01` | `PING` |
+| `0x02` | `PONG` |
+| `0x03` | `START` |
+| `0x04` | `STOP` |
+| `0x05` | `ESTOP` |
+| `0x06` | `CLEAR_FAULT` |
+| `0x07` | `SET_MODE` |
+| `0x08` | `SET_DUTY` |
+| `0x09` | `SET_TARGET_RPM` |
+| `0x0A` | `SET_TARGET_POSITION` |
+| `0x0B` | `GET_STATUS` |
+| `0x0C` | `STATUS_REPORT` |
+| `0x0D` | `ACK` |
+| `0x0E` | `NACK` |
+| `0x0F` | `SET_FOC_VOLTAGE` |
+
+## Current NACK reason values
+
+`NACK` payload is `[original_command, reason]`.
+
+| Value | Name |
+| --- | --- |
+| `1` | `FAULT_LATCHED` |
+| `2` | `STM32_OFFLINE` |
+| `3` | `UNSUPPORTED_COMMAND` |
+| `4` | `INVALID_PAYLOAD` |
+| `5` | `UART_QUEUE_FULL` |
+
+## STATUS_REPORT payload v2
+
+The ESP32 TCP server returns a versioned gateway status payload. All multi-byte values are little-endian.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | u8 | payload schema version, currently `2` |
+| 1 | u8 | `link_alive` for the gateway path |
+| 2 | u8 | `wifi_connected` |
+| 3 | u8 | `client_connected` |
+| 4 | u8 | `stm32_link_alive` |
+| 5 | u8 | `motor_mode` |
+| 6 | u8 | `motor_state` |
+| 7 | u32 | `fault_flags` |
+| 11 | i32 | `target_rpm` |
+| 15 | i32 | `current_rpm` |
+| 19 | i32 | `target_position` |
+| 23 | i32 | `current_position` |
+| 27 | u16 | `angle_raw` |
+| 29 | u16 | `bus_voltage_mv` |
+| 31 | i16 | `temperature_cdeg` |
+| 33 | u32 | `protocol_error_count` |
+| 37 | u32 | `last_rx_tick` |
+| 41 | u32 | `last_tx_tick` |
+
+Total length is 45 bytes. The Python decoder still accepts the earlier v1 payload for compatibility and returns `UNKNOWN` mode/state instead of crashing when a payload is short or has invalid enum values.
+
+The same framed protocol can be used for PC to ESP32 and ESP32 to STM32. When STM32 is offline, ESP32 must return gateway status and `STM32_OFFLINE` NACKs; it must not claim that a motor command has been executed.
+
 ## 帧格式
 
 ```text

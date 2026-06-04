@@ -21,6 +21,7 @@ typedef struct {
     int32_t current_rpm;
     int32_t target_position;
     int32_t current_position;
+    uint16_t angle_raw;
     uint16_t bus_voltage_mv;
     int16_t temperature_cdeg;
 } status_cache_snapshot_t;

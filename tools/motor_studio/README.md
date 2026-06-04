@@ -1,5 +1,33 @@
 # Motor Studio Desktop Prototype
 
+## Current TCP bring-up
+
+Motor Studio now supports the ESP32 SoftAP TCP path:
+
+1. Flash and boot the ESP32-S3 Gateway firmware.
+2. Connect the PC Wi-Fi adapter to `esp32s3-gateway` using password `esp32gateway`.
+3. Start Motor Studio:
+
+   ```powershell
+   python tools/motor_studio/run.py
+   ```
+
+4. Select `TCP`, host `192.168.4.1`, port `3333`, then click Connect.
+5. The app sends `PING`, displays `Gateway Alive` on `PONG`, and polls `GET_STATUS`.
+
+The TCP and Serial reader threads do not update Qt widgets directly. Transport callbacks are bridged through Qt signals so UI updates run on the main Qt thread.
+
+Fault behavior:
+
+- Allowed while fault or offline status is latched: `PING`, `GET_STATUS`, `STOP`, `ESTOP`, `CLEAR_FAULT`.
+- Blocked while fault or offline status is latched: `START`, `SET_MODE`, `SET_DUTY`, `SET_TARGET_RPM`, `SET_TARGET_POSITION`, `SET_FOC_VOLTAGE`.
+- `MockTransport` follows the same rule and returns `NACK` reason `FAULT_LATCHED` for blocked motion commands.
+
+Current status:
+
+- Done: TCP connect, PING/PONG, status polling, ACK/NACK logging, robust status decode, TCP/Serial disconnect handling, thread-safe Qt signal bridge.
+- Still future work: forwarding real STM32 ACK/NACK back to PC, full STM32 motor telemetry, parameter persistence, WebSocket transport, and CSV export.
+
 Motor Studio 是本仓库的第一阶段 PC 上位机原型，用于后续控制链路：
 
 ```text

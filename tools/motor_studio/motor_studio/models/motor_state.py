@@ -11,6 +11,7 @@ class MotorMode(IntEnum):
     FOC_VOLTAGE = 1
     FOC_SPEED = 2
     FOC_POSITION = 3
+    UNKNOWN = 255
 
 
 class MotorRunState(IntEnum):
@@ -19,14 +20,21 @@ class MotorRunState(IntEnum):
     STOPPED = 2
     ESTOPPED = 3
     FAULT = 4
+    UNKNOWN = 255
 
 
-STATUS_PAYLOAD_FORMAT = "<?BBIiiiiHHh"
+STATUS_PAYLOAD_VERSION = 2
+STATUS_PAYLOAD_FORMAT_V1 = "<?BBIiiiiHHh"
+STATUS_PAYLOAD_FORMAT_V2 = "<BBBBBBBIiiiiHHhIII"
+STATUS_PAYLOAD_FORMAT = STATUS_PAYLOAD_FORMAT_V1
 
 
 @dataclass
 class MotorState:
     link_alive: bool = False
+    wifi_connected: bool = False
+    client_connected: bool = False
+    stm32_link_alive: bool = False
     motor_mode: MotorMode = MotorMode.OPEN_LOOP
     motor_state: MotorRunState = MotorRunState.IDLE
     fault_flags: int = 0
@@ -42,6 +50,8 @@ class MotorState:
     last_rx_time: float = 0.0
     last_tx_time: float = 0.0
     protocol_error_count: int = 0
+    last_rx_tick: int = 0
+    last_tx_tick: int = 0
 
     @property
     def angle_deg(self) -> float:
@@ -66,8 +76,12 @@ class MotorState:
 
 def encode_status_payload(state: MotorState) -> bytes:
     return struct.pack(
-        STATUS_PAYLOAD_FORMAT,
-        state.link_alive,
+        STATUS_PAYLOAD_FORMAT_V2,
+        STATUS_PAYLOAD_VERSION,
+        int(bool(state.link_alive)),
+        int(bool(state.wifi_connected)),
+        int(bool(state.client_connected)),
+        int(bool(state.stm32_link_alive)),
         int(state.motor_mode),
         int(state.motor_state),
         state.fault_flags & 0xFFFFFFFF,
@@ -78,15 +92,74 @@ def encode_status_payload(state: MotorState) -> bytes:
         int(state.angle_raw) & 0xFFFF,
         int(state.bus_voltage_mv) & 0xFFFF,
         int(state.temperature_cdeg),
+        int(state.protocol_error_count) & 0xFFFFFFFF,
+        int(state.last_rx_tick) & 0xFFFFFFFF,
+        int(state.last_tx_tick) & 0xFFFFFFFF,
     )
 
 
+def _enum_or_unknown(enum_type: type[IntEnum], value: int) -> tuple[IntEnum, int]:
+    try:
+        return enum_type(value), 0
+    except ValueError:
+        return enum_type.UNKNOWN, 1
+
+
 def decode_status_payload(payload: bytes) -> MotorState:
-    values = struct.unpack(STATUS_PAYLOAD_FORMAT, payload[: struct.calcsize(STATUS_PAYLOAD_FORMAT)])
+    if not payload:
+        return MotorState(
+            motor_mode=MotorMode.UNKNOWN,
+            motor_state=MotorRunState.UNKNOWN,
+            protocol_error_count=1,
+        )
+
+    if payload[0] == STATUS_PAYLOAD_VERSION:
+        v2_size = struct.calcsize(STATUS_PAYLOAD_FORMAT_V2)
+        if len(payload) < v2_size:
+            return MotorState(
+                motor_mode=MotorMode.UNKNOWN,
+                motor_state=MotorRunState.UNKNOWN,
+                protocol_error_count=1,
+            )
+        values = struct.unpack(STATUS_PAYLOAD_FORMAT_V2, payload[:v2_size])
+        motor_mode, mode_error = _enum_or_unknown(MotorMode, values[5])
+        motor_state, state_error = _enum_or_unknown(MotorRunState, values[6])
+        return MotorState(
+            link_alive=bool(values[1]),
+            wifi_connected=bool(values[2]),
+            client_connected=bool(values[3]),
+            stm32_link_alive=bool(values[4]),
+            motor_mode=motor_mode,
+            motor_state=motor_state,
+            fault_flags=values[7],
+            target_rpm=values[8],
+            current_rpm=values[9],
+            target_position=values[10],
+            current_position=values[11],
+            angle_raw=values[12],
+            bus_voltage_mv=values[13],
+            temperature_cdeg=values[14],
+            protocol_error_count=values[15] + mode_error + state_error,
+            last_rx_tick=values[16],
+            last_tx_tick=values[17],
+        )
+
+    v1_size = struct.calcsize(STATUS_PAYLOAD_FORMAT_V1)
+    if len(payload) < v1_size:
+        return MotorState(
+            motor_mode=MotorMode.UNKNOWN,
+            motor_state=MotorRunState.UNKNOWN,
+            protocol_error_count=1,
+        )
+
+    values = struct.unpack(STATUS_PAYLOAD_FORMAT_V1, payload[:v1_size])
+    motor_mode, mode_error = _enum_or_unknown(MotorMode, values[1])
+    motor_state, state_error = _enum_or_unknown(MotorRunState, values[2])
     return MotorState(
         link_alive=bool(values[0]),
-        motor_mode=MotorMode(values[1]),
-        motor_state=MotorRunState(values[2]),
+        stm32_link_alive=bool(values[0]),
+        motor_mode=motor_mode,
+        motor_state=motor_state,
         fault_flags=values[3],
         target_rpm=values[4],
         current_rpm=values[5],
@@ -95,4 +168,5 @@ def decode_status_payload(payload: bytes) -> MotorState:
         angle_raw=values[8],
         bus_voltage_mv=values[9],
         temperature_cdeg=values[10],
+        protocol_error_count=mode_error + state_error,
     )
