@@ -1,5 +1,9 @@
 # esp32-motor-gateway
 
+## PC Motor Studio Prototype
+
+The first-phase desktop control prototype lives in `tools/motor_studio`. It provides a PySide6 UI, MockTransport demo mode, and the Python version of the ESP32 Gateway framed protocol for future PC -> ESP32 -> STM32 integration.
+
 这是一个独立的 ESP32-S3 ESP-IDF 网关工程骨架，用于后续实现：
 
 ```text

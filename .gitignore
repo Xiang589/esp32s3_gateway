@@ -1,3 +1,13 @@
 build/
 sdkconfig
 sdkconfig.old
+managed_components/
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+dist/
+*.egg-info/
+.vscode/
+*.log
