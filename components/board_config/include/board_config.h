@@ -1,0 +1,58 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "driver/gpio.h"
+#include "driver/uart.h"
+#include "esp_err.h"
+#include "esp_wifi_types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define BOARD_CONFIG_DEVICE_NAME "esp32-motor-gateway"
+
+#define BOARD_CONFIG_STM32_UART_PORT UART_NUM_1
+/* TODO: Confirm the actual ESP32-S3 board wiring before replacing GPIO_NUM_NC. */
+#define BOARD_CONFIG_STM32_UART_TX_GPIO GPIO_NUM_NC
+/* TODO: Confirm the actual ESP32-S3 board wiring before replacing GPIO_NUM_NC. */
+#define BOARD_CONFIG_STM32_UART_RX_GPIO GPIO_NUM_NC
+#define BOARD_CONFIG_STM32_UART_RTS_GPIO GPIO_NUM_NC
+#define BOARD_CONFIG_STM32_UART_CTS_GPIO GPIO_NUM_NC
+#define BOARD_CONFIG_STM32_UART_HW_FLOW_CONTROL false
+#define BOARD_CONFIG_STM32_UART_BAUDRATE 115200
+#define BOARD_CONFIG_STM32_UART_RX_BUFFER_SIZE 1024
+#define BOARD_CONFIG_STM32_UART_TX_BUFFER_SIZE 1024
+
+/* TODO: Confirm board LED/button GPIOs for the selected ESP32-S3 development board. */
+#define BOARD_CONFIG_STATUS_LED_GPIO GPIO_NUM_NC
+#define BOARD_CONFIG_BOOT_BUTTON_GPIO GPIO_NUM_NC
+
+#define BOARD_CONFIG_WIFI_DEFAULT_MODE WIFI_MODE_STA
+#define BOARD_CONFIG_BLE_DEFAULT_ENABLED false
+
+typedef struct {
+    uart_port_t stm32_uart_port;
+    gpio_num_t stm32_uart_tx_gpio;
+    gpio_num_t stm32_uart_rx_gpio;
+    gpio_num_t stm32_uart_rts_gpio;
+    gpio_num_t stm32_uart_cts_gpio;
+    bool stm32_uart_hw_flow_control;
+    int stm32_uart_baudrate;
+    int stm32_uart_rx_buffer_size;
+    int stm32_uart_tx_buffer_size;
+    gpio_num_t status_led_gpio;
+    gpio_num_t boot_button_gpio;
+    wifi_mode_t wifi_default_mode;
+    bool ble_default_enabled;
+    const char *device_name;
+} board_config_t;
+
+esp_err_t board_config_init(void);
+const board_config_t *board_config_get(void);
+
+#ifdef __cplusplus
+}
+#endif
