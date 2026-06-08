@@ -1,0 +1,18 @@
+menu "ESP32 Gateway MQTT"
+
+    config GATEWAY_MQTT_BROKER_HOST
+        string "Default MQTT broker host"
+        default "192.168.1.100"
+        help
+            LAN IP address of the Windows PC running Mosquitto.
+
+    config GATEWAY_MQTT_BROKER_PORT
+        int "Default MQTT broker port"
+        range 1 65535
+        default 1883
+
+    config GATEWAY_MQTT_DEVICE_ID
+        string "Default MQTT device ID"
+        default "esp32_001"
+
+endmenu

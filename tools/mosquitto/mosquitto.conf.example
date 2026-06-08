@@ -1,0 +1,24 @@
+# Example local Mosquitto configuration for ESP32 Gateway bring-up.
+# Copy this file to mosquitto.conf if you want Motor Studio to launch Mosquitto
+# with an explicit configuration file.
+
+listener 1883 0.0.0.0
+allow_anonymous true
+
+persistence true
+persistence_location ./data/
+
+log_type error
+log_type warning
+log_type notice
+log_type information
+
+# Authentication is intentionally disabled for the first local-lab version.
+# Future username/password setup:
+# allow_anonymous false
+# password_file ./passwd
+#
+# Future TLS setup:
+# cafile ./certs/ca.crt
+# certfile ./certs/server.crt
+# keyfile ./certs/server.key
