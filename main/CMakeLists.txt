@@ -10,4 +10,5 @@ idf_component_register(
         wifi_manager
         ble_manager
         tcp_server
+        mqtt_manager
 )

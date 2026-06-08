@@ -32,7 +32,8 @@ def test_tcp_transport_marks_disconnected_when_remote_closes():
 
     transport.connect()
     for _ in range(20):
-        if not transport.is_connected():
+        messages = logs + errors
+        if not transport.is_connected() and any("disconnect" in message.lower() for message in messages):
             break
         time.sleep(0.05)
 

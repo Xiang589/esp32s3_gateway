@@ -1,14 +1,20 @@
 from __future__ import annotations
 
 import struct
+import sys
 import time
+from pathlib import Path
+from typing import Any
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QHBoxLayout, QMainWindow, QMessageBox, QSplitter, QTabWidget, QVBoxLayout, QWidget
 
 from motor_studio.models.app_settings import AppSettings
+from motor_studio.broker_manager import BrokerManager
 from motor_studio.control_policy import is_allowed_when_fault_latched
 from motor_studio.models.motor_state import MotorMode, MotorState, decode_status_payload
+from motor_studio.mqtt_client import GatewayTelemetry, MqttGatewayClient
+from motor_studio.network_info import detect_lan_ipv4_summary
 from motor_studio.protocol.motor_protocol import CommandType, Frame, FrameCodec, NackReason
 from motor_studio.transport.base import TransportBase
 from motor_studio.transport.mock_transport import MockTransport
@@ -27,19 +33,47 @@ class _TransportSignalBridge(QObject):
     error_received = Signal(str)
     log_received = Signal(str)
     disconnected = Signal(str)
+    mqtt_connected = Signal(bool, str)
+    mqtt_status = Signal(dict)
+    mqtt_telemetry = Signal(object)
+    mqtt_ack = Signal(dict)
+
+
+def _looks_like_runtime_root(path: Path) -> bool:
+    return (
+        (path / "tools" / "mosquitto").exists()
+        or (path / "tools" / "motor_studio").exists()
+        or (path / "sdkconfig.defaults").exists()
+    )
+
+
+def _resolve_runtime_root(module_file: str) -> Path:
+    module_path = Path(module_file).resolve()
+    executable_dir = Path(sys.executable).resolve().parent
+    candidates = [Path.cwd().resolve(), executable_dir, *module_path.parents]
+    for candidate in candidates:
+        if _looks_like_runtime_root(candidate):
+            return candidate
+    return module_path.parents[3]
 
 
 class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Motor Studio - ESP32 Gateway Prototype")
-        self.settings = AppSettings()
+        self.settings = AppSettings.load()
         self.codec = FrameCodec()
         self.transport: TransportBase | None = None
+        self.mqtt_client: MqttGatewayClient | None = None
         self.state = MotorState()
         self._last_apply_time = 0.0
         self._fault_latched = False
+        self._mqtt_last_seen_time = 0.0
+        self._mqtt_device_online = False
+        self._mqtt_command_sequence = 0
+        self._pending_mqtt_command_ids: set[str] = set()
         self._transport_bridge = _TransportSignalBridge(self)
+        self._repo_root = _resolve_runtime_root(__file__)
 
         self.connection_panel = ConnectionPanel(self.settings)
         self.control_panel = ControlPanel(self.settings)
@@ -47,16 +81,29 @@ class MainWindow(QMainWindow):
         self.plot_panel = PlotPanel()
         self.tuning_panel = TuningPanel()
         self.log_panel = LogPanel()
+        self.broker_manager = BrokerManager(self._repo_root, self._transport_bridge.log_received.emit)
 
         self.status_timer = QTimer(self)
         self.status_timer.setInterval(int(1000 / self.settings.status_query_hz))
         self.status_timer.timeout.connect(self._poll_transport)
+
+        self.broker_status_timer = QTimer(self)
+        self.broker_status_timer.setInterval(self.settings.broker_status_refresh_ms)
+        self.broker_status_timer.timeout.connect(self._refresh_broker_status)
+
+        self.mqtt_watchdog_timer = QTimer(self)
+        self.mqtt_watchdog_timer.setInterval(1000)
+        self.mqtt_watchdog_timer.timeout.connect(self._check_mqtt_device_timeout)
 
         self._build_layout()
         self._wire_signals()
         self._wire_transport_bridge()
         self._apply_styles()
         self._set_safe_state()
+        self.connection_panel.set_pc_lan_ip_summary(detect_lan_ipv4_summary())
+        self._refresh_broker_status()
+        self.broker_status_timer.start()
+        self.mqtt_watchdog_timer.start()
 
     def _build_layout(self) -> None:
         left = QWidget()
@@ -84,8 +131,12 @@ class MainWindow(QMainWindow):
 
     def _wire_signals(self) -> None:
         cp = self.control_panel
+        self.connection_panel.broker_start_button.clicked.connect(self._start_broker)
+        self.connection_panel.broker_stop_button.clicked.connect(self._stop_broker)
         self.connection_panel.connect_button.clicked.connect(self._connect_transport)
         self.connection_panel.disconnect_button.clicked.connect(self._disconnect_transport)
+        self.connection_panel.channel_set_button.clicked.connect(self._send_mqtt_channel_set)
+        self.connection_panel.reboot_button.clicked.connect(self._send_mqtt_reboot)
         cp.start_button.clicked.connect(lambda: self._send_simple(CommandType.START))
         cp.stop_button.clicked.connect(lambda: self._send_simple(CommandType.STOP))
         cp.estop_button.clicked.connect(lambda: self._send_simple(CommandType.ESTOP, bypass_fault=True))
@@ -104,6 +155,10 @@ class MainWindow(QMainWindow):
         self._transport_bridge.error_received.connect(self._on_error)
         self._transport_bridge.log_received.connect(self._log)
         self._transport_bridge.disconnected.connect(self._on_transport_disconnected)
+        self._transport_bridge.mqtt_connected.connect(self._on_mqtt_connected)
+        self._transport_bridge.mqtt_status.connect(self._on_mqtt_status)
+        self._transport_bridge.mqtt_telemetry.connect(self._on_mqtt_telemetry)
+        self._transport_bridge.mqtt_ack.connect(self._on_mqtt_ack)
 
     def _apply_styles(self) -> None:
         self.setStyleSheet(
@@ -121,6 +176,12 @@ class MainWindow(QMainWindow):
 
     def _connect_transport(self) -> None:
         transport_name = self.connection_panel.transport_name()
+        self.connection_panel.apply_to_settings(self.settings)
+        self._save_settings()
+        if transport_name == "MQTT":
+            self._connect_mqtt()
+            return
+
         try:
             if transport_name == "Mock":
                 transport = MockTransport(self.settings)
@@ -155,12 +216,127 @@ class MainWindow(QMainWindow):
         self._log(f"{transport_name} transport connected")
         self._send_simple(CommandType.PING)
 
+    def _connect_mqtt(self) -> None:
+        if self.mqtt_client is not None:
+            self.mqtt_client.disconnect()
+        self._pending_mqtt_command_ids.clear()
+
+        if not self._ensure_broker_ready_for_mqtt():
+            self.connection_panel.set_mqtt_connected(False, "Disconnected")
+            self.connection_panel.set_connected(False, "Disconnected")
+            return
+
+        client = MqttGatewayClient(
+            self.settings.broker_host,
+            self.settings.broker_port,
+            self.settings.device_id,
+            on_connected=self._transport_bridge.mqtt_connected.emit,
+            on_status=self._transport_bridge.mqtt_status.emit,
+            on_telemetry=self._transport_bridge.mqtt_telemetry.emit,
+            on_ack=self._transport_bridge.mqtt_ack.emit,
+            on_log=self._transport_bridge.log_received.emit,
+        )
+        self.connection_panel.set_mqtt_connected(True, "Connecting")
+        try:
+            client.connect()
+        except Exception as exc:  # noqa: BLE001 - GUI boundary reports MQTT failures.
+            self.connection_panel.set_mqtt_connected(False, "Disconnected")
+            QMessageBox.warning(self, "MQTT connection failed", str(exc))
+            self._log(f"MQTT connection failed: {exc}")
+            return
+
+        self.mqtt_client = client
+        self.connection_panel.set_connected(True, "Connecting")
+        self.control_panel.set_connected(False)
+
+    def _ensure_broker_ready_for_mqtt(self) -> bool:
+        host = self.settings.broker_host
+        port = self.settings.broker_port
+        if BrokerManager.is_port_open(host, port):
+            self.connection_panel.set_broker_status(f"Reachable at {host}:{port}")
+            return True
+
+        try:
+            message = self.broker_manager.start(host, port, config_path=self.broker_manager.default_config_path())
+        except Exception as exc:  # noqa: BLE001 - GUI boundary reports broker failures.
+            self.connection_panel.set_broker_status("Unavailable")
+            QMessageBox.warning(
+                self,
+                "Broker start failed",
+                f"MQTT broker is not reachable and could not be started.\n\n{exc}",
+            )
+            self._log(f"Broker start failed before MQTT connect: {exc}")
+            return False
+
+        self.connection_panel.set_broker_status(message)
+        self._log(message)
+        return True
+
     def _disconnect_transport(self) -> None:
+        if self.mqtt_client is not None:
+            self.mqtt_client.disconnect()
+            self.mqtt_client = None
+            self.connection_panel.set_mqtt_connected(False, "Disconnected")
+            self._mqtt_last_seen_time = 0.0
+            self._mqtt_device_online = False
+            self._pending_mqtt_command_ids.clear()
+            self.connection_panel.set_device_status("Offline")
         if self.transport is not None:
             self.transport.disconnect()
         self.transport = None
         self.status_timer.stop()
         self._set_safe_state()
+
+    def _start_broker(self) -> None:
+        self.connection_panel.apply_to_settings(self.settings)
+        self._save_settings()
+        config_path = self.broker_manager.default_config_path()
+        try:
+            message = self.broker_manager.start(
+                self.settings.broker_host,
+                self.settings.broker_port,
+                config_path=config_path,
+            )
+        except Exception as exc:  # noqa: BLE001 - GUI boundary reports broker failures.
+            self.connection_panel.set_broker_status("Unavailable")
+            QMessageBox.warning(self, "Broker start failed", str(exc))
+            self._log(f"Broker start failed: {exc}")
+            return
+
+        self.connection_panel.set_broker_status(message)
+        self._log(message)
+
+    def _stop_broker(self) -> None:
+        message = self.broker_manager.stop()
+        self.connection_panel.set_broker_status(message)
+        self._log(message)
+        self._refresh_broker_status()
+
+    def _refresh_broker_status(self) -> None:
+        host = self.connection_panel.broker_host_edit.text().strip() or "127.0.0.1"
+        port = self.connection_panel.broker_port_spin.value()
+        if BrokerManager.is_port_open(host, port):
+            self.connection_panel.set_broker_status(f"Reachable at {host}:{port}")
+        else:
+            self.connection_panel.set_broker_status(f"Not running at {host}:{port}")
+
+    def _note_mqtt_device_seen(self) -> None:
+        self._mqtt_last_seen_time = time.monotonic()
+        self._mqtt_device_online = True
+        self.connection_panel.set_device_status("online")
+
+    def _check_mqtt_device_timeout(self) -> None:
+        if self.mqtt_client is None or not self._mqtt_device_online or self._mqtt_last_seen_time <= 0:
+            return
+
+        if time.monotonic() - self._mqtt_last_seen_time <= self.settings.mqtt_device_timeout_s:
+            return
+
+        self._mqtt_device_online = False
+        self.state.link_alive = False
+        self.connection_panel.set_device_status("Offline (timeout)")
+        self.telemetry_panel.update_state(self.state)
+        self._log(f"MQTT device timeout: no status, telemetry, or ack for {self.settings.mqtt_device_timeout_s:.1f}s")
 
     def _set_safe_state(self) -> None:
         self.connection_panel.set_connected(False, "Disconnected")
@@ -191,6 +367,41 @@ class MainWindow(QMainWindow):
         elif command == CommandType.CLEAR_FAULT:
             self._fault_latched = False
             self.control_panel.set_connected(True, faulted=False)
+
+    def _send_mqtt_channel_set(self) -> None:
+        if self.mqtt_client is None:
+            self._log("MQTT channel command ignored: not connected")
+            return
+
+        channel = self.connection_panel.channel_spin.value()
+        cmd_id = self._next_mqtt_cmd_id()
+        try:
+            self.mqtt_client.publish_channel_set(cmd_id, channel)
+        except Exception as exc:  # noqa: BLE001 - GUI boundary reports MQTT publish failures.
+            self._log(f"MQTT channel command failed: {exc}")
+            return
+        self._pending_mqtt_command_ids.add(cmd_id)
+        self.state.note_tx()
+        self.telemetry_panel.update_state(self.state)
+
+    def _send_mqtt_reboot(self) -> None:
+        if self.mqtt_client is None:
+            self._log("MQTT reboot command ignored: not connected")
+            return
+
+        cmd_id = self._next_mqtt_cmd_id()
+        try:
+            self.mqtt_client.publish_reboot(cmd_id)
+        except Exception as exc:  # noqa: BLE001 - GUI boundary reports MQTT publish failures.
+            self._log(f"MQTT reboot command failed: {exc}")
+            return
+        self._pending_mqtt_command_ids.add(cmd_id)
+        self.state.note_tx()
+        self.telemetry_panel.update_state(self.state)
+
+    def _next_mqtt_cmd_id(self) -> str:
+        self._mqtt_command_sequence += 1
+        return f"cmd_{int(time.time() * 1000)}_{self._mqtt_command_sequence}"
 
     def _apply_targets(self) -> None:
         now = time.monotonic()
@@ -273,6 +484,55 @@ class MainWindow(QMainWindow):
         self.status_timer.stop()
         self._set_safe_state()
 
+    def _on_mqtt_connected(self, connected: bool, message: str) -> None:
+        self.connection_panel.set_mqtt_connected(connected, message)
+        self.connection_panel.set_connected(connected, "MQTT" if connected else "Disconnected")
+        if not connected:
+            self._mqtt_last_seen_time = 0.0
+            self._mqtt_device_online = False
+            self._pending_mqtt_command_ids.clear()
+            self.state.link_alive = False
+            self.connection_panel.set_device_status("Offline")
+            self.telemetry_panel.update_state(self.state)
+
+    def _on_mqtt_status(self, payload: dict[str, Any]) -> None:
+        self.state.note_rx()
+        status = str(payload.get("status", "unknown"))
+        self.connection_panel.set_device_status(status)
+        self.state.link_alive = status.lower() == "online"
+        if self.state.link_alive:
+            self._note_mqtt_device_seen()
+        else:
+            self._mqtt_last_seen_time = 0.0
+            self._mqtt_device_online = False
+        self.telemetry_panel.update_state(self.state)
+        self._log(f"Device status {payload}")
+
+    def _on_mqtt_telemetry(self, telemetry: GatewayTelemetry) -> None:
+        self.state.note_rx()
+        self.state.link_alive = True
+        self._note_mqtt_device_seen()
+        self.telemetry_panel.update_state(self.state)
+        self.telemetry_panel.update_mqtt_telemetry(telemetry)
+        self.connection_panel.channel_spin.setValue(max(0, min(255, telemetry.channel)))
+
+    def _on_mqtt_ack(self, payload: dict[str, Any]) -> None:
+        cmd_id = str(payload.get("cmd_id", "")).strip()
+        if not self._pending_mqtt_command_ids:
+            self._log(f"RX MQTT ACK ignored with no pending command cmd_id={cmd_id or '<missing>'} {payload}")
+            return
+        if self._pending_mqtt_command_ids and cmd_id not in self._pending_mqtt_command_ids:
+            self._log(f"RX MQTT ACK ignored for unexpected cmd_id={cmd_id or '<missing>'} {payload}")
+            return
+        if cmd_id:
+            self._pending_mqtt_command_ids.discard(cmd_id)
+
+        self.state.note_rx()
+        self.state.link_alive = True
+        self._note_mqtt_device_seen()
+        self.telemetry_panel.update_state(self.state)
+        self._log(f"RX MQTT ACK {payload}")
+
     def _format_nack(self, frame: Frame) -> str:
         command = "unknown"
         reason = "unknown"
@@ -290,3 +550,19 @@ class MainWindow(QMainWindow):
 
     def _log(self, message: str) -> None:
         self.log_panel.append_log(message)
+
+    def _save_settings(self) -> None:
+        try:
+            self.settings.save()
+        except OSError as exc:
+            self._log(f"Settings save failed: {exc}")
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt method name.
+        self.connection_panel.apply_to_settings(self.settings)
+        self._save_settings()
+        if self.mqtt_client is not None:
+            self.mqtt_client.disconnect()
+            self.mqtt_client = None
+        if self.settings.close_started_broker_on_exit:
+            self.broker_manager.stop()
+        super().closeEvent(event)

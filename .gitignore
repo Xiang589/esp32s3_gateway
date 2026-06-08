@@ -11,3 +11,9 @@ dist/
 *.egg-info/
 .vscode/
 *.log
+tools/mosquitto/data/
+tools/mosquitto/*.exe
+tools/mosquitto/*.dll
+tools/mosquitto/*.lib
+tools/mosquitto/*.pdb
+third_party/mosquitto/

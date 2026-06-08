@@ -194,7 +194,7 @@ esp_err_t wifi_manager_start(void)
 
         memcpy(wifi_config.sta.ssid, s_wifi_config.ssid, ssid_len);
         memcpy(wifi_config.sta.password, s_wifi_config.password, password_len);
-        wifi_config.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+        wifi_config.sta.threshold.authmode = password_len == 0U ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
 
         err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
         if (err != ESP_OK) {

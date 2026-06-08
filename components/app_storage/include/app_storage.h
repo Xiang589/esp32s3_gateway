@@ -14,6 +14,8 @@ extern "C" {
 #define APP_STORAGE_WIFI_SSID_MAX_LEN 32
 #define APP_STORAGE_WIFI_PASSWORD_MAX_LEN 64
 #define APP_STORAGE_DEVICE_NAME_MAX_LEN 32
+#define APP_STORAGE_MQTT_HOST_MAX_LEN 64
+#define APP_STORAGE_MQTT_DEVICE_ID_MAX_LEN 32
 
 typedef struct {
     bool configured;
@@ -33,11 +35,20 @@ typedef struct {
     int tx_buffer_size;
 } app_storage_uart_config_t;
 
+typedef struct {
+    bool configured;
+    char broker_host[APP_STORAGE_MQTT_HOST_MAX_LEN + 1];
+    uint16_t broker_port;
+    char device_id[APP_STORAGE_MQTT_DEVICE_ID_MAX_LEN + 1];
+} app_storage_mqtt_config_t;
+
 esp_err_t app_storage_init(void);
 esp_err_t app_storage_get_wifi_config(app_storage_wifi_config_t *config);
 esp_err_t app_storage_set_wifi_config(const app_storage_wifi_config_t *config);
 esp_err_t app_storage_get_uart_config(app_storage_uart_config_t *config);
 esp_err_t app_storage_set_uart_config(const app_storage_uart_config_t *config);
+esp_err_t app_storage_get_mqtt_config(app_storage_mqtt_config_t *config);
+esp_err_t app_storage_set_mqtt_config(const app_storage_mqtt_config_t *config);
 esp_err_t app_storage_get_device_name(char *buffer, size_t buffer_len);
 esp_err_t app_storage_set_device_name(const char *device_name);
 

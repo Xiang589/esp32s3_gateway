@@ -19,10 +19,15 @@ static const board_config_t s_config = {
     .wifi_default_mode = BOARD_CONFIG_WIFI_DEFAULT_MODE,
     .wifi_ap_ssid = BOARD_CONFIG_WIFI_AP_SSID,
     .wifi_ap_password = BOARD_CONFIG_WIFI_AP_PASSWORD,
+    .wifi_sta_ssid = BOARD_CONFIG_WIFI_STA_SSID,
+    .wifi_sta_password = BOARD_CONFIG_WIFI_STA_PASSWORD,
     .wifi_ap_channel = BOARD_CONFIG_WIFI_AP_CHANNEL,
     .wifi_ap_max_connections = BOARD_CONFIG_WIFI_AP_MAX_CONNECTIONS,
     .tcp_port = BOARD_CONFIG_TCP_PORT,
     .ble_default_enabled = BOARD_CONFIG_BLE_DEFAULT_ENABLED,
+    .mqtt_broker_host = BOARD_CONFIG_MQTT_BROKER_HOST,
+    .mqtt_broker_port = BOARD_CONFIG_MQTT_BROKER_PORT,
+    .mqtt_device_id = BOARD_CONFIG_MQTT_DEVICE_ID,
     .device_name = BOARD_CONFIG_DEVICE_NAME,
 };
 

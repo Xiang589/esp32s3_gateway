@@ -5,6 +5,7 @@ import time
 from PySide6.QtWidgets import QFormLayout, QGroupBox, QLabel, QWidget
 
 from motor_studio.models.motor_state import MotorState
+from motor_studio.mqtt_client import GatewayTelemetry
 
 
 class TelemetryPanel(QGroupBox):
@@ -26,6 +27,11 @@ class TelemetryPanel(QGroupBox):
         "last_rx_time",
         "last_tx_time",
         "protocol_error_count",
+        "mqtt_device_id",
+        "mqtt_uptime_ms",
+        "mqtt_rssi",
+        "mqtt_channel",
+        "mqtt_error_code",
     ]
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -55,6 +61,13 @@ class TelemetryPanel(QGroupBox):
         self.labels["last_rx_time"].setText(self._format_time(state.last_rx_time))
         self.labels["last_tx_time"].setText(self._format_time(state.last_tx_time))
         self.labels["protocol_error_count"].setText(str(state.protocol_error_count))
+
+    def update_mqtt_telemetry(self, telemetry: GatewayTelemetry) -> None:
+        self.labels["mqtt_device_id"].setText(telemetry.device_id)
+        self.labels["mqtt_uptime_ms"].setText(str(telemetry.uptime_ms))
+        self.labels["mqtt_rssi"].setText(str(telemetry.rssi))
+        self.labels["mqtt_channel"].setText(str(telemetry.channel))
+        self.labels["mqtt_error_code"].setText(str(telemetry.error_code))
 
     @staticmethod
     def _format_time(timestamp: float) -> str:

@@ -14,6 +14,9 @@ static const char *KEY_WIFI_SSID = "wifi_ssid";
 static const char *KEY_WIFI_PASS = "wifi_pass";
 static const char *KEY_DEVICE_NAME = "device_name";
 static const char *KEY_UART_BAUD = "uart_baud";
+static const char *KEY_MQTT_HOST = "mqtt_host";
+static const char *KEY_MQTT_PORT = "mqtt_port";
+static const char *KEY_MQTT_DEVICE = "mqtt_device";
 
 static bool s_initialized;
 
@@ -54,6 +57,17 @@ esp_err_t app_storage_get_wifi_config(app_storage_wifi_config_t *config)
     }
 
     memset(config, 0, sizeof(*config));
+
+    const board_config_t *board = board_config_get();
+    if (board != NULL && board->wifi_sta_ssid != NULL && board->wifi_sta_ssid[0] != '\0') {
+        if (strlen(board->wifi_sta_ssid) > APP_STORAGE_WIFI_SSID_MAX_LEN ||
+            strlen(board->wifi_sta_password) > APP_STORAGE_WIFI_PASSWORD_MAX_LEN) {
+            return ESP_ERR_INVALID_SIZE;
+        }
+        snprintf(config->ssid, sizeof(config->ssid), "%s", board->wifi_sta_ssid);
+        snprintf(config->password, sizeof(config->password), "%s", board->wifi_sta_password);
+        config->configured = true;
+    }
 
     nvs_handle_t handle;
     esp_err_t err = open_storage(NVS_READONLY, &handle);
@@ -183,6 +197,99 @@ esp_err_t app_storage_set_uart_config(const app_storage_uart_config_t *config)
     }
 
     err = nvs_set_i32(handle, KEY_UART_BAUD, (int32_t)config->baudrate);
+    if (err == ESP_OK) {
+        err = nvs_commit(handle);
+    }
+
+    nvs_close(handle);
+    return err;
+}
+
+esp_err_t app_storage_get_mqtt_config(app_storage_mqtt_config_t *config)
+{
+    if (config == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    const board_config_t *board = board_config_get();
+    memset(config, 0, sizeof(*config));
+    if (strlen(board->mqtt_broker_host) > APP_STORAGE_MQTT_HOST_MAX_LEN ||
+        strlen(board->mqtt_device_id) > APP_STORAGE_MQTT_DEVICE_ID_MAX_LEN) {
+        return ESP_ERR_INVALID_SIZE;
+    }
+    snprintf(config->broker_host, sizeof(config->broker_host), "%s", board->mqtt_broker_host);
+    snprintf(config->device_id, sizeof(config->device_id), "%s", board->mqtt_device_id);
+    config->broker_port = board->mqtt_broker_port;
+
+    nvs_handle_t handle;
+    esp_err_t err = open_storage(NVS_READONLY, &handle);
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        return ESP_OK;
+    }
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    size_t host_len = sizeof(config->broker_host);
+    err = nvs_get_str(handle, KEY_MQTT_HOST, config->broker_host, &host_len);
+    if (err == ESP_OK) {
+        config->configured = true;
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+        nvs_close(handle);
+        return err;
+    }
+
+    int32_t port = 0;
+    err = nvs_get_i32(handle, KEY_MQTT_PORT, &port);
+    if (err == ESP_OK && port > 0 && port <= 65535) {
+        config->broker_port = (uint16_t)port;
+        config->configured = true;
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+        nvs_close(handle);
+        return err;
+    }
+
+    size_t device_len = sizeof(config->device_id);
+    err = nvs_get_str(handle, KEY_MQTT_DEVICE, config->device_id, &device_len);
+    if (err == ESP_OK) {
+        config->configured = true;
+    } else if (err != ESP_ERR_NVS_NOT_FOUND) {
+        nvs_close(handle);
+        return err;
+    }
+
+    nvs_close(handle);
+    return ESP_OK;
+}
+
+esp_err_t app_storage_set_mqtt_config(const app_storage_mqtt_config_t *config)
+{
+    if (config == NULL || config->broker_port == 0 ||
+        strlen(config->broker_host) > APP_STORAGE_MQTT_HOST_MAX_LEN ||
+        strlen(config->device_id) > APP_STORAGE_MQTT_DEVICE_ID_MAX_LEN) {
+        return ESP_ERR_INVALID_ARG;
+    }
+
+    nvs_handle_t handle;
+    esp_err_t err = open_storage(NVS_READWRITE, &handle);
+    if (err != ESP_OK) {
+        return err;
+    }
+
+    if (!config->configured) {
+        (void)nvs_erase_key(handle, KEY_MQTT_HOST);
+        (void)nvs_erase_key(handle, KEY_MQTT_PORT);
+        (void)nvs_erase_key(handle, KEY_MQTT_DEVICE);
+    } else {
+        err = nvs_set_str(handle, KEY_MQTT_HOST, config->broker_host);
+        if (err == ESP_OK) {
+            err = nvs_set_i32(handle, KEY_MQTT_PORT, (int32_t)config->broker_port);
+        }
+        if (err == ESP_OK) {
+            err = nvs_set_str(handle, KEY_MQTT_DEVICE, config->device_id);
+        }
+    }
+
     if (err == ESP_OK) {
         err = nvs_commit(handle);
     }

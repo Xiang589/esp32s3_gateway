@@ -12,5 +12,8 @@ def main() -> int:
     app.setApplicationName("Motor Studio")
     window = MainWindow()
     window.resize(1440, 900)
+    if "--smoke-test" in sys.argv:
+        window.close()
+        return 0
     window.show()
     return app.exec()

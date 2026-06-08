@@ -8,6 +8,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gateway_core.h"
+#include "mqtt_manager.h"
 #include "status_cache.h"
 #include "stm32_uart.h"
 #include "tcp_server.h"
@@ -45,11 +46,13 @@ void app_main(void)
     RUN_INIT_STEP("wifi_manager_init", wifi_manager_init());
     RUN_INIT_STEP("ble_manager_init", ble_manager_init());
     RUN_INIT_STEP("tcp_server_init", tcp_server_init());
+    RUN_INIT_STEP("mqtt_manager_init", mqtt_manager_init());
 
     RUN_INIT_STEP("gateway_core_start", gateway_core_start());
     RUN_INIT_STEP("stm32_uart_start", stm32_uart_start());
     RUN_INIT_STEP("wifi_manager_start", wifi_manager_start());
     RUN_INIT_STEP("tcp_server_start", tcp_server_start());
+    RUN_INIT_STEP("mqtt_manager_start", mqtt_manager_start());
     RUN_INIT_STEP("ble_manager_start", ble_manager_start());
 
     ESP_LOGI(TAG, "Gateway foundation started");

@@ -1,5 +1,45 @@
 # Motor Studio Desktop Prototype
 
+## MQTT mode
+
+Motor Studio now includes the first MQTT control path for ESP32 Gateway bring-up:
+
+- Broker start/stop controls for local Mosquitto.
+- Broker, MQTT, and ESP32 online/offline status display.
+- Config fields for broker host, broker port, and device ID.
+- MQTT telemetry fields: `uptime_ms`, `rssi`, `channel`, `error_code`.
+- Log window entries for received and transmitted MQTT topic/payload pairs.
+- Channel set command publishing to `gateway/{device_id}/cmd/channel/set`.
+- Settings are saved on connect/exit and loaded on the next start.
+
+The default MQTT settings are `127.0.0.1:1883` and `esp32_001`. ESP32 must use the Windows PC LAN IP for its broker host.
+The Connection panel shows the detected PC LAN IPv4 so the same address can be used for `CONFIG_GATEWAY_MQTT_BROKER_HOST`.
+
+For a hardware-free GUI/Broker check after Mosquitto is running:
+
+```powershell
+.\.venv\Scripts\python tools\motor_studio\simulate_esp32_mqtt.py --host 127.0.0.1 --port 1883 --device-id esp32_001
+```
+
+For an automated local loopback check:
+
+```powershell
+.\.venv\Scripts\python tools\motor_studio\mqtt_loopback_check.py --host 127.0.0.1 --port 1883 --device-id esp32_001
+```
+
+For real ESP32 hardware acceptance after flashing the MQTT firmware:
+
+```powershell
+.\Run-ESP32-MQTT-Acceptance.cmd
+```
+
+This root command waits for online status, telemetry, channel ACK, telemetry after the command, and then prompts for an offline/LWT check. It also appends the acceptance transcript to `build\mqtt-hardware-acceptance.log` and writes `build\mqtt-hardware-acceptance.json`. The JSON includes the run context, UTC timestamps, and duration; timeout or validation failures still write the summary with `passed=false`, `error`, and any partial evidence already observed.
+Each run sends a unique channel command `cmd_id`, and ACKs from older commands are ignored. The JSON summary records `run.channel_cmd_id`, `channel_command_published`, and the observed `ack_cmd_id`.
+Extra arguments are appended after the defaults, so `.\Run-ESP32-MQTT-Acceptance.cmd --timeout 60` keeps the default log and JSON output paths.
+Append `--no-wait-offline` for an online/telemetry/ACK-only pass during early bring-up.
+
+From the repository root, `Check-MQTT-Setup.cmd` wraps the launcher smoke test, Mosquitto discovery, port check, PC LAN IP display, and loopback check into one lab preflight step.
+
 ## Current TCP bring-up
 
 Motor Studio now supports the ESP32 SoftAP TCP path:
@@ -8,9 +48,9 @@ Motor Studio now supports the ESP32 SoftAP TCP path:
 2. Connect the PC Wi-Fi adapter to `esp32s3-gateway` using password `esp32gateway`.
 3. Start Motor Studio:
 
-   ```powershell
-   python tools/motor_studio/run.py
-   ```
+   Double-click `MotorStudio.vbs` from the repository root. On first run, the launcher creates `.venv` and installs `tools/motor_studio/requirements.txt`.
+
+   If startup fails or you want diagnostics, double-click `MotorStudio-Debug.cmd`.
 
 4. Select `TCP`, host `192.168.4.1`, port `3333`, then click Connect.
 5. The app sends `PING`, displays `Gateway Alive` on `PONG`, and polls `GET_STATUS`.
@@ -47,12 +87,33 @@ PC Motor Studio -> ESP32-S3 Gateway -> UART framed protocol -> STM32 Motor Contr
 
 ## 安装和运行
 
+Windows recommended:
+
+```powershell
+.\MotorStudio-Debug.cmd
+```
+
+Or double-click `MotorStudio.vbs` from the repository root for the normal hidden-console launcher.
+
+Development fallback:
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r tools/motor_studio/requirements.txt
 python tools/motor_studio/run.py
 ```
+
+Build a standalone Windows executable:
+
+```powershell
+.\Package-MotorStudio.cmd
+```
+
+The executable is generated at `dist/MotorStudio/MotorStudio.exe`.
+
+The script creates `.venv` if needed, installs `tools/motor_studio/requirements.txt`, installs PyInstaller, and writes build artifacts under ignored `build/` and `dist/` directories.
+It also copies the Mosquitto example config and README into `dist/MotorStudio/tools/mosquitto/` so the packaged GUI can find the first-lab broker configuration when launched from the packaged directory.
 
 开发环境中也可以直接使用已安装依赖的 Python 运行：
 
